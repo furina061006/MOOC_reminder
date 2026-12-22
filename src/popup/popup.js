@@ -744,8 +744,10 @@ function createHomeworkItem(item) {
   var autoEl = document.createElement('span');
   autoEl.className = 'item-type';
   autoEl.style.fontSize = '10px';
-  if ((item.type === 'homework' && item.hwPhase === 'peerreview') || item.type === 'exam') {
-    // 互评中 / 考试：API 无法可靠检测 → 标记为手动确认
+  var inPeerReview = item.type === 'homework' && item.hwPhase === 'peerreview';
+  var peerReviewKnown = inPeerReview && typeof item.peerReviewDone === 'boolean';
+  if ((inPeerReview && !peerReviewKnown) || item.type === 'exam') {
+    // 互评状态未知 / 考试：无法可靠自动检测 → 标记为手动确认
     autoEl.textContent = '手动确认';
     autoEl.style.background = '#ffeaa7';
     autoEl.style.color = '#6c5200';
@@ -755,8 +757,8 @@ function createHomeworkItem(item) {
     autoEl.style.color = '#155724';
   }
   meta.appendChild(autoEl);
-  // 作业互评阶段：额外显示[互评中]标签
-  if (item.type === 'homework' && item.hwPhase === 'peerreview') {
+  // 作业互评阶段：保持与之前一致，互评中的作业始终显示[互评中]标签
+  if (inPeerReview) {
     var prEl = document.createElement('span');
     prEl.className = 'item-type';
     prEl.textContent = '互评中';

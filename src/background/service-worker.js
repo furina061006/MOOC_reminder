@@ -65,6 +65,16 @@ import {
   resolveDownloadTarget
 } from '../shared/update-check.js';
 import { extractLearnOutlines, hasUsableExam } from '../shared/next-flight.js';
+import {
+  NETEASE_UID_COOKIE,
+  EVALUATE_DWR_URL,
+  parseUserIdFromCookie,
+  parseUserIdFromHtml,
+  pickPeerReviewItems,
+  buildEvaluateDwrBody,
+  parseEvaluateStatusResponse,
+  applyPeerReviewStatuses
+} from '../shared/peer-review.js';
 
 // homework_items has many concurrent read-modify-write writers (reconcile,
 // notification bookkeeping, popup actions). All RMW mutations must go through
@@ -390,6 +400,103 @@ function makeManualHomeworkUid(title, deadline, courseName, courseId) {
   return 'manual_tidmanual_ch_le_hw' + (hash >>> 0).toString(16).padStart(8, '0');
 }
 
+const EVALUATE_DWR_TIMEOUT_MS = 15000;
+const PEER_REVIEW_CONCURRENCY = 4;
+
+// DWR 按显式 (testId, userId) 查询，SW 有 icourse163 host permission，可直接 fetch。
+async function resolveEvaluateUserId(course) {
+  try {
+    const cookie = await chrome.cookies.get({
+      name: NETEASE_UID_COOKIE,
+      url: ICOURSE_ORIGIN + '/'
+    });
+    const fromCookie = parseUserIdFromCookie(cookie && cookie.value);
+    if (fromCookie) return fromCookie;
+  } catch { /* fall through to page HTML */ }
+
+  const urls = [];
+  if (course && isIcCourseLearnUrl(course.pageUrl)) urls.push(course.pageUrl);
+  if (course && course.courseId && course.termId) {
+    const prefix = course.courseType === 'spoc' ? '/spoc/learn/' : '/learn/';
+    const learnUrl = `${ICOURSE_ORIGIN}${prefix}${course.courseId}?tid=${encodeURIComponent(course.termId)}`;
+    if (!urls.includes(learnUrl)) urls.push(learnUrl);
+  }
+  for (const url of urls.slice(0, 2)) {
+    try {
+      const resp = await withTimeout(
+        fetch(url, { method: 'GET', credentials: 'include' }),
+        EVALUATE_DWR_TIMEOUT_MS,
+        'evaluate page fetch timeout'
+      );
+      if (!resp || !resp.ok) continue;
+      const userId = parseUserIdFromHtml(await resp.text());
+      if (userId) return userId;
+    } catch { /* try next candidate */ }
+  }
+  return '';
+}
+
+async function fetchEvaluateStatus(testId, userId) {
+  try {
+    const resp = await withTimeout(
+      fetch(EVALUATE_DWR_URL, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'text/plain; charset=UTF-8',
+          // 扩展上下文默认 Origin 是 chrome-extension://，会被 DWR 以 403 拒绝
+          'Origin': ICOURSE_ORIGIN
+        },
+        body: buildEvaluateDwrBody(testId, userId)
+      }),
+      EVALUATE_DWR_TIMEOUT_MS,
+      'evaluate DWR timeout'
+    );
+    if (!resp || !resp.ok) return null;
+    return parseEvaluateStatusResponse(await resp.text());
+  } catch {
+    return null;
+  }
+}
+
+async function queryPeerReviewStatuses(candidates, course) {
+  if (!candidates.length) return {};
+  const userId = await resolveEvaluateUserId(course);
+  if (!userId) return {};
+
+  const statusByTestId = {};
+  let cursor = 0;
+  async function worker() {
+    while (cursor < candidates.length) {
+      const item = candidates[cursor++];
+      const status = await fetchEvaluateStatus(item.testId, userId);
+      if (status) statusByTestId[item.testId] = status;
+    }
+  }
+  const workers = Math.min(PEER_REVIEW_CONCURRENCY, candidates.length);
+  await Promise.all(Array.from({ length: workers }, worker));
+  return statusByTestId;
+}
+
+// 所有“提取 → 合并”入口共用：页面抓取（COURSE_API_DATA）与后台刷新（apiRefreshCourse）。
+async function enrichAndReconcile(course, items) {
+  const candidates = pickPeerReviewItems(items);
+  if (candidates.length > 0) {
+    try {
+      const statusMap = await queryPeerReviewStatuses(candidates, course);
+      const stats = applyPeerReviewStatuses(items, statusMap);
+      if (stats.queried === candidates.length) {
+        console.log(`[MOOC Reminder] 互评状态查询：${candidates.length} 份待查，互评+自评已完成 ${stats.completed} 份`);
+      } else {
+        console.warn(`[MOOC Reminder] 互评状态查询：${candidates.length} 份待查，成功 ${stats.queried} 份（其余保持原有提醒）`);
+      }
+    } catch (e) {
+      console.warn('[MOOC Reminder] 互评状态查询失败（不影响其余提醒）：', e.message);
+    }
+  }
+  return reconcileHomeworkData(course, items);
+}
+
 const MESSAGE_HANDLERS = {
   // Content script proxies API results (page-context same-origin fetch)
   async COURSE_API_DATA(msg) {
@@ -404,7 +511,7 @@ const MESSAGE_HANDLERS = {
         console.log('[MOOC Reminder] COURSE_API_DATA: 0 items extracted for', course.courseId, '(courseName:', course.courseName || '?', 'rawData len:', (msg.rawData||'').length, ')');
         return { success: true, itemCount: 0 };
       }
-      const result = await reconcileHomeworkData(course, items);
+      const result = await enrichAndReconcile(course, items);
       await updateBadgeFromStorage();
       await chrome.storage.local.set({ [KEYS.LAST_SYNC]: new Date().toISOString() });
       console.log(`[MOOC Reminder] Course API data: ${items.length} items from ${course.courseId} (${course.courseName || ''})`);
@@ -939,6 +1046,18 @@ function findUniqueHomeworkCandidate(items, newItem) {
   return matches.length === 1 ? matches[0].index : -1;
 }
 
+function preservePeerReviewCompletion(existing, newItem, autoDetect) {
+  if (!existing || existing.peerReviewDone !== true) return;
+  // 只在本次查询没有结果（undefined）时沿用；明确返回 false 表示允许回退为未完成
+  if (newItem.peerReviewDone !== undefined) return;
+  newItem.peerReviewDone = true;
+  if (!autoDetect || newItem.manuallyCheckedOff) return;
+  newItem.checkedOff = true;
+  newItem.autoDetectedCompleted = true;
+  newItem.status = 'completed';
+  if (!newItem.completionReason) newItem.completionReason = 'auto';
+}
+
 async function reconcileHomeworkData(course, newItems) {
   const autoDetect = normalizeSettings(await getUserSettings()).autoDetectEnabled;
   let added = 0;
@@ -1001,6 +1120,8 @@ async function reconcileHomeworkData(course, newItems) {
         if (!newItem.completionReason) newItem.completionReason = 'auto';
       }
 
+      preservePeerReviewCompletion(existing, newItem, autoDetect);
+
       // 保留作业互评阶段：如果新爬取未检测到阶段，沿用已有值
       if (!newItem.hwPhase && existing.hwPhase) {
         newItem.hwPhase = existing.hwPhase;
@@ -1028,6 +1149,7 @@ async function reconcileHomeworkData(course, newItems) {
         var oldFirstSeen = dupExisting.firstSeen;
         var oldUid = dupExisting.uid;
         var oldHwPhase = dupExisting.hwPhase;
+        preservePeerReviewCompletion(dupExisting, newItem, autoDetect);
         Object.assign(existingItems[dupIdx], newItem);
         // 保留互评阶段：新爬取未检测到时沿用旧值
         if (!existingItems[dupIdx].hwPhase && oldHwPhase) {
@@ -2320,9 +2442,15 @@ function apiExtractHomework(input, course) {
         var done = (score != null && totalScore != null && score > 0)
                 || (submitted && !inPeerReview)
                 || apiHasCompletedText(node, 0);
+        var testId = nt2.id != null ? String(nt2.id) : (node.testId != null ? String(node.testId) : '');
+        var enableEvaluation = node.enableEvaluation != null ? node.enableEvaluation : nt2.enableEvaluation;
+        var scorePubStatus = parseInt(
+          node.scorePubStatus != null ? node.scorePubStatus : nt2.scorePubStatus, 10
+        ) || 0;
         out.push({
           uid, courseId: course.courseId, termId: course.termId,
           chapterId: chapterId || '', lessonId: lessonId || '', homeworkId,
+          testId,
           title: name.trim(), type: apiClassifyType(name, explicitExam ? '6' : (node.contentType || nt2.type || null)),
           courseName: course.courseName || '', schoolName: course.schoolName || '',
           // Kept in sync with src/shared/icourse163-api.js extractHomeworkFromTermDto:
@@ -2333,6 +2461,9 @@ function apiExtractHomework(input, course) {
           checkedOff: done, manuallyCheckedOff: false,
           autoDetectedCompleted: done, completionReason: done ? 'auto' : null,
           hwPhase: apiDetectPhase(node),
+          enableEvaluation: Boolean(enableEvaluation),
+          usedTryCount,
+          scorePubStatus,
           deadline, deadlineRaw: deadline ? '(API)' : null,
           score, totalScore, source: 'api', pageUrl: course.pageUrl || '',
           apiCompleted: done
@@ -2622,7 +2753,7 @@ async function apiRefreshCourse(course, csrfKey) {
       const spocItems = apiExtractHomework(spocFetched.text, course);
       if (spocItems.length > 0) {
         console.log('[MOOC Reminder] SPOC: SPOC endpoint returned', spocItems.length, 'items for', course.courseId);
-        const result = await reconcileHomeworkData(course, spocItems);
+        const result = await enrichAndReconcile(course, spocItems);
         return { changed: result.added + result.updated, itemCount: spocItems.length, endpoint: spocFetched.endpoint };
       }
     } catch (e2) {
@@ -2631,7 +2762,7 @@ async function apiRefreshCourse(course, csrfKey) {
     return { changed: 0, itemCount: 0, endpoint: fetched.endpoint };
   }
   if (items.length > 0) {
-    const result = await reconcileHomeworkData(course, items);
+    const result = await enrichAndReconcile(course, items);
     return { changed: result.added + result.updated, itemCount: items.length, endpoint: fetched.endpoint };
   }
   return { changed: 0, itemCount: 0, endpoint: fetched.endpoint };

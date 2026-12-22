@@ -26,8 +26,13 @@
 ```
 { uid, identityKey, courseId, termId, courseType, title, type, status,
   checkedOff, manuallyCheckedOff, autoDetectedCompleted, completionReason,
-  hwPhase, deadline, score, totalScore, source, pageUrl }
+  hwPhase, deadline, score, totalScore, source, pageUrl,
+  testId, enableEvaluation, usedTryCount, scorePubStatus,
+  peerReviewDone }
 ```
+- `testId`: `node.test.id`（与作业节点 id / `homeworkId` 不同），DWR 互评查询参数；旧条目可能没有。
+- `enableEvaluation` / `usedTryCount` / `scorePubStatus`: 筛选互评待查条目所需（DWR 查询候选），两份提取器同步写入。
+- `peerReviewDone`: DWR `getEvaluateStatus` 的查询结果；状态未知时字段缺失，只有明确互评+自评完成才为 `true` 并触发自动完成；reconcile 在后续查询无结果（`undefined`）时保留已确认的 `true`，明确返回 `false` 才允许回退。
 - `courseType`: 'mooc' | 'spoc' | 'manual'；由 `apiExtractHomework` 写入（两份拷贝必须一致，见不变量 12），用于点击跳转时选择 `/learn/` 或 `/spoc/learn/`。旧条目可能没有该字段，因此 `resolveItemUrl(item, courseType)` 支持调用方显式传入课程类型兜底。
 - `pageUrl`: API 条目由 `resolveCourseForExtraction()` 从 `course.pageUrl` 继承——即 SPOC 的真实路由 URL。**它一旦存在，`resolveItemUrl` 完全不看 `courseType`**（不变量 5）。
 

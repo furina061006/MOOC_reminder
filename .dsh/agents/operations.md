@@ -4,7 +4,7 @@
 
 ### 测试结构
 
-- `tests/unit/*.test.mjs` — shared 纯函数（settings/reminder/item-url/items-mutex/calendar/date-utils/homework-model/icourse163-api/update-check/manifest）
+- `tests/unit/*.test.mjs` — shared 纯函数（settings/reminder/item-url/items-mutex/calendar/date-utils/homework-model/icourse163-api/peer-review/update-check/manifest）
 - `tests/unit/service-worker.integration.test.mjs` — **stub chrome.* 后 import 真实 SW 模块**，驱动真实 alarm/消息/通知点击路径（通知去重、snooze 重弹、PAGE_OPENED 单标签页分发、digest 重试、更新检查与去重等）。**该文件的 `globalThis.fetch` 默认抛错**（模拟离线），因为 SW 每个 badge-refresh tick 都会查更新 —— 测试绝不能真的联网
 - `npm run validate` = eslint + 全部 node --test
 
@@ -51,9 +51,9 @@ badge-refresh alarm（12h）→ checkForUpdates()
 - 首次仍需登录 icourse163.org 并至少载入过一门课程以保存课程路由；之后无现成课程标签页时会短暂创建非激活代理页，登录失效或页面无法加载时会在 90 秒后失败并清理
 - 网页 DOM/API 改版可能导致选择器/端点失效
 - 不支持跨设备同步 (chrome.storage.local 是设备本地)
-- 互评窗口内的作业无法自动判断互评是否完成
+- 互评完成依赖页面内部 DWR 接口；接口改版、登录态异常或读不到用户 id 时退回「手动确认」
 - `NTESSTUDYSI` 是 HttpOnly cookie，需 chrome.cookies API 读取
-- SW 的 `fetch()` 无法通过 icourse163.org CSRF 认证（origin 不匹配），必须由 content script 发起同源 XHR
+- 依赖 CSRF 的 termDto RPC 需由 content script 发起同源 XHR；互评状态 DWR 按显式 `(testId, userId)` 查询，由 SW 直接 `fetch`，且必须显式带 `Origin: https://www.icourse163.org`（扩展默认 Origin 会被 403）
 - SPOC 页面 `getOpenHomeworkInfo.rpc` 不可用，缺少 submitStatus 补充字段
 - **同一 `courseId` 的 SPOC 与普通 MOOC 无法并存**：`courses` 以 `courseId` 为唯一键，两者会碰撞，目前规则是 SPOC 优先（不变量 11）。若用户同时选修同名 MOOC 与 SPOC，只能看到一个课程分组
 - **SPOC 课程需要至少打开过一次学习页**，才能把真实路由 URL 冻结进 `course.pageUrl`；否则旧的 SPOC 条目只能退回用 `courseType` + 抓取 termId 拼 URL（前缀对，`?tid=` 是 API id）。从旧版本升级后请打开一次 SPOC 课程页

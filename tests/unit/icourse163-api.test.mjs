@@ -122,6 +122,44 @@ test('extractHomeworkFromTermDto returns [] for empty / unparseable input', () =
   assert.deepEqual(extractHomeworkFromTermDto({ result: {} }, course), []);
 });
 
+test('extractHomeworkFromTermDto keeps testId and peer review fields for DWR lookup', () => {
+  const now = Date.now();
+  const dto = dtoWithUnits([
+    {
+      id: 1278580804,
+      name: '第十三周 单元作业',
+      contentType: 3,
+      usedTryCount: 1,
+      enableEvaluation: true,
+      scorePubStatus: 0,
+      evaluateStart: now - 60000,
+      evaluateEnd: now + 86400000,
+      test: {
+        id: 1258596664,
+        type: 3,
+        deadline: now - 3600000,
+        usedTryCount: 1,
+        enableEvaluation: true,
+        scorePubStatus: 0,
+        evaluateStart: now - 60000,
+        evaluateEnd: now + 86400000
+      }
+    }
+  ]);
+
+  const items = extractHomeworkFromTermDto(dto, { courseId: 'NEU-1', termId: '1488061441' });
+  assert.equal(items.length, 1);
+  const item = items[0];
+  // homeworkId 是节点 id，互评查询用的是 node.test.id
+  assert.equal(item.homeworkId, '1278580804');
+  assert.equal(item.testId, '1258596664');
+  assert.equal(item.hwPhase, 'peerreview');
+  assert.equal(item.enableEvaluation, true);
+  assert.equal(item.usedTryCount, 1);
+  assert.equal(item.scorePubStatus, 0);
+  assert.equal(item.checkedOff, false);
+});
+
 // ── near-miss diagnostics ────────────────────────────────────────────────
 // A node with a name AND a deadline/score that fails the `contentType ∈ {2,3,6}`
 // gate used to vanish without a trace, which is why "this course's items are
