@@ -153,6 +153,25 @@ function isExplicitExam(node) {
   return false;
 }
 
+/**
+ * Platform id of an explicitly-declared exam, or '' when unknown.
+ *
+ * The same exam reaches us through two payloads: the term DTO's chapter-level
+ * `exam` object (its `name` may be the full paper title) and the new learn
+ * shell's `outline.exams[]` (usually just 「期末考试」). Their UIDs differ
+ * because one carries a chapter/lesson context, so extraction must remember the
+ * platform id and reconcile must treat equal ids as the same exam.
+ */
+function explicitExamId(node) {
+  if (!node || typeof node !== 'object') return '';
+  const raw = [node.examId, node.id, node.test && node.test.examId];
+  for (const value of raw) {
+    const id = String(value == null ? '' : value);
+    if (/^\d+$/.test(id) && id !== '0') return id;
+  }
+  return '';
+}
+
 function pad(n) {
   return String(n).padStart(2, '0');
 }
@@ -269,6 +288,7 @@ export function extractHomeworkFromTermDto(input, course) {
   if (!data || !course) return [];
   const out = [];
   const seen = new Set();
+  const seenExams = new Set();
   // Nodes that carry a name AND a signal but fail the type gate. They used to be
   // dropped in total silence, which made "this course's items are missing" almost
   // undiagnosable — the contentType that caused it was never reported anywhere.
@@ -307,6 +327,10 @@ export function extractHomeworkFromTermDto(input, course) {
     var ct = String(node.contentType || '');
     var ctIsAssessed = ct === '2' || ct === '3' || ct === '6';
     var explicitExam = isExplicitExam(node);
+    var isExamNode = explicitExam || ct === '6'
+      || String(node.type || '') === '6'
+      || String((node.test && node.test.type) || '') === '6';
+    var examId = isExamNode ? explicitExamId(node) : '';
     var isAssessed = typeof name === 'string' && name.trim() && hasSignal &&
         (ctIsAssessed || explicitExam || (!ct && /测验|作业|考试|测试|quiz|exam|homework|test/i.test(name)));
     if (isAssessed) {
@@ -315,9 +339,12 @@ export function extractHomeworkFromTermDto(input, course) {
         node.id || node.jobId || node.quizId || node.testId || node.homeworkId || ''
       ) || ('h' + (out.length + 1));
       const uid = `${course.courseId}_tid${course.termId}_ch${chapterId || ''}_le${lessonId || ''}_hw${homeworkId}`;
+      const examKey = examId ? `${course.courseId}_tid${course.termId}_exam${examId}` : '';
 
-      if (!seen.has(uid)) {
+      // Same exam in two payload shapes (chapter.exam + outline.exams): keep one.
+      if (!seen.has(uid) && !(examKey && seenExams.has(examKey))) {
         seen.add(uid);
+        if (examKey) seenExams.add(examKey);
 
         // 互评中：用 evaluateEnd 代替原来的提交截止日期
         const phase = detectPhase(node);
@@ -347,6 +374,7 @@ export function extractHomeworkFromTermDto(input, course) {
           chapterId: chapterId || '',
           lessonId: lessonId || '',
           homeworkId,
+          ...(examId ? { examId } : {}),
           title: name.trim(),
           type: classifyType(name, explicitExam ? '6' : (node.contentType || (nt2 && nt2.type) || null)),
           courseName: course.courseName || '',

@@ -128,6 +128,23 @@ API 提供 `contentType` 字段作为类型标识，优先级高于名字正则�
 名字正则仍只在 contentType 缺失时兜底；不要把这条改成「名字含考试就放行」。现有实现见
 `isExplicitExam` / `firstPartNumber`（shared）与 `apiIsExplicitExam` / `apiFirstPartNumber`（SW 内联）。
 
+## 同一门考试的两个数据源（2026-12）
+
+新版普通课程的同一门期末考试会从两条路径进入插件：
+
+1. `getLastLearnedMocTermDto` 的 `chapters[].exam`：名称可能是完整试卷名（如「2026-2027学年秋季学期期末试卷」），
+   提取出的 UID 带章节上下文（`_ch1252504312_`）；
+2. 新版学习页 Flight 数据的 `outline.exams[]`：名称通常只是「期末考试」，UID 不带章节/课时上下文。
+
+两者的平台 `examId` 相同（本例是 `1233328284`），但标题不同，原来的 UID 去重和标题二次去重都拦不住，于是 popup 显示两条同名考试。
+现在：
+
+- 提取器对考试记录平台 id（`examId` 优先，否则 `id`/`homeworkId`），同一 payload 内按平台 id 去重，并写入 `examId` 字段；
+- reconcile 在 `courseId + termId + type=exam + 平台 id` 相同时视为同一门考试；若旧数据里已经存了两条，下一次同步会把它们合并（手动完成状态、最早 `firstSeen` 取并集）。
+
+两份提取器（shared + SW 内联）保持同步，见不变量 12。回归测试在 `tests/unit/icourse163-api.test.mjs` 与
+`tests/unit/service-worker.integration.test.mjs`。
+
 ## 同名条目的去重（只在同一章内生效）
 
 提取的最后一步会合并「名字几乎相同且共前缀」的噪音项（如「期末测试题」vs「期末测试」，长度差 ≤2）。**合并只在同一个 `chapterId + lessonId` 容器内进行**，跨章节的同名条目必须保留；没有 `chapterId` 的节点不参与合并（宁可留重复，也不丢真实条目）。

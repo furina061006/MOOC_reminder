@@ -916,6 +916,17 @@ function normalizeIdentityText(value) {
   return String(value || '').replace(/\s+/g, ' ').trim();
 }
 
+// Exams have a platform id (`examId`, or `homeworkId` for older stored items).
+// The same exam can arrive once from the term DTO's chapter.exam (UID carries a
+// chapter context) and once from outline.exams (empty context). Match on the
+// platform id so those two forms reconcile instead of becoming two rows.
+function examIdentityOf(item) {
+  if (!item || item.type !== 'exam') return '';
+  const id = String(item.examId || item.homeworkId || '');
+  if (!/^\d+$/.test(id) || id === '0') return '';
+  return [item.courseId || '', item.termId || '', id].join('|');
+}
+
 function isSameHomeworkCandidate(existing, newItem) {
   if (!existing || !newItem) return false;
 
@@ -924,12 +935,26 @@ function isSameHomeworkCandidate(existing, newItem) {
 
   if (existing.courseId !== newItem.courseId || existing.termId !== newItem.termId) return false;
   if ((existing.type || '') !== (newItem.type || '')) return false;
+
+  const existingExam = examIdentityOf(existing);
+  if (existingExam && existingExam === examIdentityOf(newItem)) return true;
+
   if (normalizeIdentityText(existing.title) !== normalizeIdentityText(newItem.title)) return false;
 
   // Existing data from older versions may not have identityKey. Use deadline as a
   // migration hint, but only the caller may merge if the match is unique.
   if (existing.deadline && newItem.deadline && existing.deadline !== newItem.deadline) return false;
   return true;
+}
+
+function findExamCandidateEntries(items, newItem) {
+  const key = examIdentityOf(newItem);
+  if (!key) return [];
+  const matches = [];
+  items.forEach(function(item, index) {
+    if (examIdentityOf(item) === key) matches.push({ item: item, index: index });
+  });
+  return matches;
 }
 
 function findUniqueHomeworkCandidate(items, newItem) {
@@ -971,7 +996,38 @@ async function reconcileHomeworkData(course, newItems) {
       newItem.completionReason = null;
     }
 
-    const existingIdx = existingItems.findIndex(i => i.uid === newItem.uid);
+    let existingIdx = existingItems.findIndex(i => i.uid === newItem.uid);
+
+    // Older/current sync sources can store the same exam twice: the term DTO's
+    // chapter.exam carries a chapter context in its UID and may use the full
+    // paper title, while outline.exams has no context and uses 「期末考试」.
+    // Collapse those stored rows when the platform exam id matches, then reuse
+    // the normal merge path below. This must also run when the incoming UID
+    // matches one copy — that is exactly the case where the other copy would
+    // otherwise linger forever.
+    const examMatches = findExamCandidateEntries(existingItems, newItem);
+    if (existingIdx >= 0 || examMatches.length > 0) {
+      let target = existingIdx >= 0
+        ? { item: existingItems[existingIdx], index: existingIdx }
+        : (examMatches.find(function(entry) {
+            return normalizeIdentityText(entry.item.title) === normalizeIdentityText(newItem.title);
+          }) || examMatches[0]);
+      for (let i = examMatches.length - 1; i >= 0; i--) {
+        const extra = examMatches[i];
+        if (extra.item === target.item) continue;
+        if (extra.item.manuallyCheckedOff) {
+          target.item.manuallyCheckedOff = true;
+          target.item.checkedOff = true;
+          target.item.completionReason = 'manual';
+        }
+        if (extra.item.apiCompleted) target.item.apiCompleted = true;
+        if (extra.item.firstSeen && (!target.item.firstSeen || extra.item.firstSeen < target.item.firstSeen)) {
+          target.item.firstSeen = extra.item.firstSeen;
+        }
+        existingItems.splice(extra.index, 1);
+      }
+      existingIdx = existingItems.indexOf(target.item);
+    }
 
     if (existingIdx >= 0) {
       // --- Existing item: merge ---
@@ -2194,6 +2250,17 @@ function apiIsExplicitExam(node) {
   return false;
 }
 
+// Keep in sync with src/shared/icourse163-api.js explicitExamId (invariant 12).
+function apiExplicitExamId(node) {
+  if (!node || typeof node !== 'object') return '';
+  const raw = [node.examId, node.id, node.test && node.test.examId];
+  for (const value of raw) {
+    const id = String(value == null ? '' : value);
+    if (/^\d+$/.test(id) && id !== '0') return id;
+  }
+  return '';
+}
+
 function apiMsToLocalIso(ms) {
   const n = typeof ms === 'string' ? parseInt(ms, 10) : ms;
   if (typeof n !== 'number' || !isFinite(n) || n <= 0) return null;
@@ -2263,6 +2330,7 @@ function apiExtractHomework(input, course) {
   if (!data || !course) return [];
   const out = [];
   const seen = new Set();
+  const seenExams = new Set();
   // Nodes that carry a name AND a signal but fail the type gate. They used to be
   // dropped in total silence, which made "this course's items are missing" almost
   // undiagnosable — the contentType that caused it was never reported anywhere.
@@ -2293,14 +2361,21 @@ function apiExtractHomework(input, course) {
     var ct = String(node.contentType || '');
     var ctIsAssessed = ct === '2' || ct === '3' || ct === '6';
     var explicitExam = apiIsExplicitExam(node);
+    var isExamNode = explicitExam || ct === '6'
+      || String(node.type || '') === '6'
+      || String((node.test && node.test.type) || '') === '6';
+    var examId = isExamNode ? apiExplicitExamId(node) : '';
     var isAssessed = typeof name === 'string' && name.trim() && hasSignal &&
         (ctIsAssessed || explicitExam || (!ct && /测验|作业|考试|测试|quiz|exam|homework|test/i.test(name)));
     if (isAssessed) {
 
       const homeworkId = String(node.id || node.jobId || node.quizId || node.testId || node.homeworkId || '') || ('h' + (out.length + 1));
       const uid = `${course.courseId}_tid${course.termId}_ch${chapterId || ''}_le${lessonId || ''}_hw${homeworkId}`;
-      if (!seen.has(uid)) {
+      const examKey = examId ? `${course.courseId}_tid${course.termId}_exam${examId}` : '';
+      // Same exam in two payload shapes (chapter.exam + outline.exams): keep one.
+      if (!seen.has(uid) && !(examKey && seenExams.has(examKey))) {
         seen.add(uid);
+        if (examKey) seenExams.add(examKey);
         // 互评中：用 evaluateEnd 代替原来的提交截止日期
         var nt2 = node.test || {};
         var phaseDeadline = deadlineMs;
@@ -2323,6 +2398,7 @@ function apiExtractHomework(input, course) {
         out.push({
           uid, courseId: course.courseId, termId: course.termId,
           chapterId: chapterId || '', lessonId: lessonId || '', homeworkId,
+          ...(examId ? { examId } : {}),
           title: name.trim(), type: apiClassifyType(name, explicitExam ? '6' : (node.contentType || nt2.type || null)),
           courseName: course.courseName || '', schoolName: course.schoolName || '',
           // Kept in sync with src/shared/icourse163-api.js extractHomeworkFromTermDto:

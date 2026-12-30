@@ -110,6 +110,17 @@ hasSignal（有 deadline 或 分数）
 
 现行兜底：`main.js` → `PAGE_RSC_DATA` → SW 解析 `outline.exams`，按当前 `courseId`+`termId` 匹配后走 `COURSE_API_DATA`；当前页（`/content` 等）没有考试数据时，内容脚本会再同源请求一次 `/exams` 路由的 HTML（只一次，不导航标签页）。SW Console 搜 `Embedded learn-shell outline reported` / `PAGE_RSC_DATA` 可确认是否命中。
 
+### 同一门考试显示两条（完整试卷名 +「期末考试」）（2026-12）
+
+症状：popup 同一课程下出现两条截止时间相同的考试，一条叫「2026-2027学年秋季学期期末试卷」、一条叫「期末考试」，
+但平台考试页只有一张考试卡片。
+
+根因：同一门考试有两个数据源——term DTO 的 `chapters[].exam`（完整试卷名、UID 带章节上下文）与新版学习页
+Flight 的 `outline.exams[]`（短标题、UID 无章节上下文）。平台 `examId` 相同但标题不同，UID 与标题去重都拦不住。
+2026-12 已修：提取器记录并去重平台 id，reconcile 按 `courseId + termId + examId` 合并；旧数据里的两条会在下一次同步自动收成一条，
+无需重置数据。取证可看 SW Console 的 `COURSE_API_DATA` / `PAGE_RSC_DATA` 日志与 `homework_items` 里两条考试的
+`uid` / `homeworkId` / `examId`。
+
 ### 只抓到几条，而且名字很通用（「本周作业」这类）
 
 症状：DTO 里节点数明显多于界面条数，而留下的名字是「本周作业 / 本周测验 / 本周测试」这种通用名。2026-10-21 的实例：智慧慕课 `NEU-1002123005`（`/mooc/learn/…/assessments?tid=1488158441`）八周共 16 条，界面只剩 3 条。

@@ -1320,6 +1320,75 @@ test('PAGE_RSC_DATA adds exams from the new learn shell Flight payload', async (
   assert.equal(new Date(exam.deadline).getTime(), deadline, 'deadline keeps the epoch value');
 });
 
+test('the same exam arriving from term DTO and Flight data is stored once', async () => {
+  h.storageData.set('homework_items', []);
+  h.storageData.delete('dismissed_completed_uids');
+  seedCourses([{ courseId: 'NEU-1002822009', termId: '1488060444', courseName: '概率论与数理统计', courseType: 'mooc' }]);
+
+  const deadline = new Date('2027-01-07T23:30:00').getTime();
+  const course = { courseId: 'NEU-1002822009', termId: '1488060444', courseName: '概率论与数理统计', schoolName: '东北大学', courseType: 'mooc' };
+
+  // Source 1: the term DTO's chapter.exam (full paper title, chapter-scoped UID).
+  await sendMessage({
+    type: 'COURSE_API_DATA',
+    course,
+    rawData: { result: { mocTermDto: { chapters: [{
+      id: '1252504312', name: '期末考试', nodeType: 'legacy-exam', examId: '1233328284',
+      contentType: 2, lessons: [],
+      exam: { id: '1233328284', name: '2026-2027学年秋季学期期末试卷', deadline, totalScore: 100, contentType: 6 }
+    }] } } }
+  });
+
+  // Source 2: the new learn page's outline.exams (short title, no chapter context).
+  const outline = {
+    termId: '1488060444', courseId: '1002822009', chapters: [],
+    exams: [{
+      id: '1233328284', name: '期末考试', taskType: 'exam', nodeType: 'legacy-exam',
+      deadline, totalScore: 100
+    }]
+  };
+  const script = 'self.__next_f.push([1,' + JSON.stringify('14:["$","$L21",null,{"outline":' + JSON.stringify(outline) + '}]') + '])';
+  const res = await sendMessage({ type: 'PAGE_RSC_DATA', course, text: script });
+
+  assert.equal(res.success, true);
+  const exams = h.storageData.get('homework_items').filter((i) => i.type === 'exam');
+  assert.equal(exams.length, 1, 'the two payload shapes refer to one platform exam');
+  assert.equal(exams[0].deadline, '2027-01-07T23:30:00+08:00');
+});
+
+test('reconcile collapses two already-stored copies of the same exam', async () => {
+  const deadlineMs = new Date('2027-01-07T23:30:00').getTime();
+  const deadline = new Date(deadlineMs).toISOString();
+  const base = {
+    courseId: 'NEU-1002822009', termId: '1488060444', courseName: '概率论与数理统计',
+    type: 'exam', homeworkId: '1233328284', checkedOff: false, manuallyCheckedOff: false,
+    deadline, pageUrl: ''
+  };
+  h.storageData.set('homework_items', [
+    { ...base, uid: 'NEU-1002822009_tid1488060444_ch1252504312_le_hw1233328284',
+      title: '2026-2027学年秋季学期期末试卷', manuallyCheckedOff: true, checkedOff: true,
+      completionReason: 'manual', firstSeen: '2026-11-01T00:00:00.000Z' },
+    { ...base, uid: 'NEU-1002822009_tid1488060444_ch_le_hw1233328284',
+      title: '期末考试', firstSeen: '2026-12-01T00:00:00.000Z' }
+  ]);
+  h.storageData.delete('dismissed_completed_uids');
+  seedCourses([{ courseId: 'NEU-1002822009', termId: '1488060444', courseName: '概率论与数理统计', courseType: 'mooc' }]);
+
+  const course = { courseId: 'NEU-1002822009', termId: '1488060444', courseName: '概率论与数理统计', courseType: 'mooc' };
+  const outline = {
+    termId: '1488060444', courseId: '1002822009', chapters: [],
+    exams: [{ id: '1233328284', name: '期末考试', taskType: 'exam', nodeType: 'legacy-exam', deadline: deadlineMs, totalScore: 100 }]
+  };
+  const script = 'self.__next_f.push([1,' + JSON.stringify('14:["$","$L21",null,{"outline":' + JSON.stringify(outline) + '}]') + '])';
+  await sendMessage({ type: 'PAGE_RSC_DATA', course, text: script });
+
+  const exams = h.storageData.get('homework_items').filter((i) => i.type === 'exam');
+  assert.equal(exams.length, 1, 'existing duplicates must collapse on the next sync');
+  assert.equal(exams[0].manuallyCheckedOff, true, 'manual completion from either copy survives');
+  assert.equal(exams[0].checkedOff, true);
+  assert.equal(exams[0].firstSeen, '2026-11-01T00:00:00.000Z');
+});
+
 // ── update check (backlog: 客户端插件提醒有更新) ──────────────────────────
 //
 // The running version in the harness stub is 1.0.0 (chrome.runtime.getManifest).

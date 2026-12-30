@@ -11,7 +11,13 @@
 | [`changelog.md`](changelog.md) | 面向用户的版本更新记录（可感知的新增 / 变更 / 修复） |
 | [`architecture.md`](architecture.md) | 2026-09-01 的完整架构快照 —— **历史存档**，现行事实见 [`../agents/`](../agents/) |
 
-## 按日期（共 31 篇）
+## 按日期（共 32 篇）
+
+### 2026-12（1 篇）
+
+| 日期 | 主题 |
+| --- | --- |
+| 2026-12-30 | [同一门考试显示两条：term DTO 的 chapter.exam 与 Flight outline.exams 各建一行](2026-12-30-duplicate-exam.md) |
 
 ### 2026-11（2 篇）
 

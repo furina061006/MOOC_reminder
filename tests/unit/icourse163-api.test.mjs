@@ -277,6 +277,35 @@ test('exams declared by taskType/nodeType/examId are extracted', () => {
   assert.ok(items.every((i) => i.deadline && !i.checkedOff));
 });
 
+test('the same exam from chapter.exam and exams[] stays one item', () => {
+  const deadline = new Date('2027-01-07T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: {
+      chapters: [{
+        id: '1252504312', name: '期末考试', nodeType: 'legacy-exam', examId: '1233328284',
+        contentType: 2, lessons: [],
+        // 旧 DTO 形状：chapter.exam 的名字是完整试卷名（用户截图里的第一条）
+        exam: {
+          id: '1233328284', name: '2026-2027学年秋季学期期末试卷',
+          deadline, totalScore: 100, contentType: 6
+        }
+      }],
+      // 新学习页形状：outline.exams 只叫「期末考试」（截图里的第二条）
+      exams: [{
+        id: '1233328284', name: '期末考试', deadline, totalScore: 100,
+        taskType: 'exam', nodeType: 'legacy-exam'
+      }]
+    } }
+  };
+
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1002822009', termId: '1488060444' });
+
+  assert.equal(items.length, 1, 'one platform exam id must not become two assessments');
+  assert.equal(items[0].type, 'exam');
+  assert.equal(items[0].examId, '1233328284');
+  assert.equal(items[0].homeworkId, '1233328284');
+});
+
 test('an exam deadline inside parts[] is a signal and is not a separate item', () => {
   const deadline = new Date('2026-11-06T22:00:00').getTime();
   const payload = {

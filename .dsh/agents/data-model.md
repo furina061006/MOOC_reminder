@@ -26,10 +26,11 @@
 ```
 { uid, identityKey, courseId, termId, courseType, title, type, status,
   checkedOff, manuallyCheckedOff, autoDetectedCompleted, completionReason,
-  hwPhase, deadline, score, totalScore, source, pageUrl }
+  hwPhase, deadline, score, totalScore, source, pageUrl, examId? }
 ```
 - `courseType`: 'mooc' | 'spoc' | 'manual'；由 `apiExtractHomework` 写入（两份拷贝必须一致，见不变量 12），用于点击跳转时选择 `/learn/` 或 `/spoc/learn/`。旧条目可能没有该字段，因此 `resolveItemUrl(item, courseType)` 支持调用方显式传入课程类型兜底。
 - `pageUrl`: API 条目由 `resolveCourseForExtraction()` 从 `course.pageUrl` 继承——即 SPOC 的真实路由 URL。**它一旦存在，`resolveItemUrl` 完全不看 `courseType`**（不变量 5）。
+- `examId`: 仅考试条目有，平台考试 id；同一门考试可能从 term DTO 与 Flight `outline.exams` 两条路径到达，reconcile 用 `courseId + termId + examId` 识别为同一条。旧数据没有该字段时以 `homeworkId` 兜底。
 
 ### Course 结构
 ```
