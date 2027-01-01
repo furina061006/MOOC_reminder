@@ -551,20 +551,6 @@ export function extractHomeworkFromTermDto(input, course) {
 
   visit(data, '', '');
 
-  if (out.length === 0) {
-    const topKeys = data ? Object.keys(data) : [];
-    console.log('[MOOC Reminder] apiExtractHomework: top-level keys:', topKeys);
-    const resultObj = data && data.result;
-    if (resultObj && typeof resultObj === 'object') {
-      console.log('[MOOC Reminder] apiExtractHomework: result keys:', Object.keys(resultObj));
-      for (const rk in resultObj) {
-        if (Object.prototype.hasOwnProperty.call(resultObj, rk) && typeof resultObj[rk] === 'object' && resultObj[rk] !== null) {
-          console.log('[MOOC Reminder] result.' + rk + ' keys:', Object.keys(resultObj[rk]).slice(0, 15));
-        }
-      }
-    }
-  }
-
   // 去重：名字几乎相同且共前缀的噪音项（如 "期末测试题" vs "期末测试"）。
   //
   // 只能在**同一个 chapter + lesson 容器内**合并。2026-10 智慧慕课
@@ -606,7 +592,7 @@ export function extractHomeworkFromTermDto(input, course) {
 
   if (nearMisses.length > 0) {
     // Deliberately actionable: when a course looks like it is missing items, this
-    // line names the contentType the gate rejected. See CLAUDE.md「抓不到/抓不全条目」.
+    // line names the contentType the gate rejected. See .dsh/agents/troubleshooting.md.
     console.log('[MOOC Reminder] extractHomeworkFromTermDto: ' + nearMisses.length +
       ' 个节点有名字+截止/分数但被类型门槛拦下（若某课程条目缺失，先看这里）:', JSON.stringify(nearMisses));
   }

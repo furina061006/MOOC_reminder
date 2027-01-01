@@ -17,7 +17,7 @@
  * 用于发现藏在未检查变量名下的完整 DTO。
  *
  * 与扩展的对应关系：扩展运行时用 src/background/service-worker.js 里内联的
- * apiExtractHomework，门槛逻辑与这里的 passesGate 一致（见 CLAUDE.md 不变量 12）。
+ * apiExtractHomework，门槛逻辑与这里的 passesGate 一致（见 .dsh/agents/invariants.md 不变量 12）。
  */
 (() => {
   const CANDIDATE_RE = /mooc|term|dto/i;

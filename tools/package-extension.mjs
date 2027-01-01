@@ -4,7 +4,7 @@
  * 背景：发布包的清单曾经只写在 `.github/workflows/release.yml` 里。CI 也需要一个
  * 可下载的 zip（审查浏览器扩展的代码门槛高，装上试最快），如果把清单抄一份过去，
  * 就又制造了一对必然漂移的副本 —— 这个项目已经被「两份拷贝漂移」坑过一次
- * （见 CLAUDE.md 不变量 12）。所以清单只留在这里。
+ * （见 AGENTS.md 红线 2 / .dsh/agents/invariants.md 不变量 12）。所以清单只留在这里。
  *
  * 用法：
  *   npm run package             # 产出 <repo>/mooc-reminder-v{version}.zip

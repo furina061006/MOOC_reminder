@@ -477,7 +477,6 @@
       } catch { /* ignore */ }
     }
 
-    console.log('[MOOC Reminder] Reported own course identity:', meta.courseId, 'routeTid=' + meta.termId, 'spoc=' + isSpoc);
     return true;
   }
 
@@ -619,9 +618,7 @@
         return true;
       }
       if (msg.type === 'BATCH_API_FETCH') {
-        console.log('[MOOC Reminder] BATCH_API_FETCH received, courses:', (msg.courses||[]).length);
         batchApiFetch(msg.courses || []).then(results => {
-          console.log('[MOOC Reminder] BATCH_API_FETCH done, results:', results.length);
           try { sendResponse(results || []); } catch {}
           // The DOM statuses are authoritative for old SPOC exam cards. Report
           // after the API batch has created/updated the items.
@@ -673,7 +670,6 @@
         (document.head || document.documentElement).appendChild(s);
       });
       if (realTid) {
-        console.log('[MOOC Reminder] SPOC real termId:', realTid);
         // 持久化到 storage，后续后台刷新直接可用
         var spocMeta = parseCourseUrl(window.location.href);
         if (spocMeta && spocMeta.isSpoc && spocMeta.courseId) {
@@ -688,10 +684,9 @@
             // The URL the browser actually opened. It is the only source that
             // pairs the /spoc/learn/ prefix with the route shell `tid` — the
             // API termId differs from the route termId and must not be used to
-            // rebuild a clickable URL (see CLAUDE.md「两者不可混用」).
+            // rebuild a clickable URL (see .dsh/agents/spoc.md).
             routeUrl: window.location.href
           }).catch(function(){});
-          console.log('[MOOC Reminder] SPOC real termId persisted for', spocMeta.courseId, 'name:', spocPageName);
         }
       }
     } catch(e) { console.debug('[MOOC Reminder] tid injection error:', e.message); }
@@ -729,7 +724,6 @@
       });
     });
 
-    console.log('[MOOC Reminder] Content script initialized');
   }
 
   // ─── Page-hook Data Check ───────────────────────────────
@@ -760,25 +754,21 @@
                 // SPOC 专属：xhr-hook 从请求体捕获的是假 termId（与 urlTid 相同），
                 // 但真实 termId 已知。跳过钩子数据，让 batchApiFetch 用正确 termId 处理。
                 if (realTid && realTid !== urlTid && entryTid === urlTid) {
-                  console.log('[MOOC Reminder] SPOC: 跳过钩子数据假 tid=' + entryTid + '，等待 batchApiFetch 用真实 tid=' + realTid + ' 处理');
                   continue;
                 }
 
                 if (entryTid !== urlTid && entryTid !== realTid && entryTid !== 'unknown') {
-                  console.log('[MOOC Reminder] Skipping hook entry tid=' + entryTid + ' (page tid=' + urlTid + '), will be handled by batchApiFetch');
                   continue;
                 }
-                console.log('[MOOC Reminder] Processing page-hook data, len:', entry.resp.length, 'tid:', entryTid);
                 try {
                   // SPOC: 优先用 realTid，避免假 termId 构造出错误的 UID
                   var sendTid = (realTid && realTid !== urlTid) ? realTid : (entryTid || pageMeta.termId);
-                  var swResp = await chrome.runtime.sendMessage({
+                  await chrome.runtime.sendMessage({
                     type: 'COURSE_API_DATA',
                     course: { courseId: pageMeta.courseId, termId: sendTid, courseName: '', schoolName: '', courseType: pageMeta.isSpoc ? 'spoc' : 'mooc', pageUrl: window.location.href },
                     rawData: entry.resp,
                     userId: readPageUserId()
                   });
-                  console.log('[MOOC Reminder] Page-hook COURSE_API_DATA response:', JSON.stringify(swResp));
                   processed = true;
                 } catch(e) { console.debug('[MOOC Reminder] Page-hook send failed:', e.message); }
               }
@@ -796,7 +786,6 @@
   // 在 icourse163.org 同源执行 XHR，浏览器自动附带 cookies + CSRF
 
   async function batchApiFetch(courses) {
-    console.log('[MOOC Reminder] batchApiFetch called, courses:', courses.length);
     if (!Array.isArray(courses)) courses = [];
 
     // 始终加上当前页面的课程（防止 storage 无记录时 courses 为空）
@@ -878,15 +867,10 @@
 
       // ═══ SPOC: 不再用 DOM 属性覆盖 termId ═══
       // SW 的 buildApiCourseList 现在对 SPOC 课程**每个 term 各发一条**（路由 term =
-      // 老师新增内容，activeTermId = 源课程内容，见 CLAUDE.md 不变量 14），所以这里的
+      // 老师新增内容，activeTermId = 源课程内容，见 .dsh/agents/invariants.md 不变量 14），所以这里的
       // 列表就是权威的。以前把路由 term 替换成 DOM 的真实 term，会让「老师内容」那一半
       // 永远抓不到 —— 那正是 2026-09 修复过的问题，别再把它改回来。
       // DOM 属性的职责只剩「在 init() 里把 activeTermId 持久化」（COURSE_UPDATE）。
-      if (courseIsSpoc && !isCurrentSpocPage) {
-        // 在非本页面处理 SPOC 课程——termId 来自 SW 的 activeTermId
-        console.debug('[MOOC Reminder] SPOC: cross-page handling', c.courseId, 'termId=' + c.termId);
-      }
-
       try {
         var text = null;
         var tid2 = encodeURIComponent(c.termId);
@@ -959,11 +943,6 @@
 
         if (!text || text.length < 50) { console.debug('[MOOC Reminder] API empty/failed for', c.courseId, '(type:', c.courseType || 'unknown', ') textLen:', text ? text.length : 0); continue; }
 
-        // 诊断：itemCount=0 时先看数据结构（首次或 SPOC 课程）
-        if (c.courseType === 'spoc') {
-          try { var _d = JSON.parse(text); var r = _d && _d.result; var mDto = r && r.mocTermDto; var chs = mDto && mDto.chapters; console.log('[MOOC Reminder] SPOC:', c.courseId, 'ch=' + (chs ? chs.length : 0), 'len=' + text.length); if (chs) { var hw=0, qz=0, ex=0, le=0; for (var ci=0;ci<chs.length;ci++){var ch=chs[ci];hw+=(ch.homeworks&&ch.homeworks.length)||0;qz+=(ch.quizs&&ch.quizs.length)||0;ex+=(ch.exam?1:0);le+=(ch.lessons&&ch.lessons.length)||0;} console.log('[MOOC Reminder] SPOC totals: hw='+hw+' qz='+qz+' ex='+ex+' le='+le); for (ci=0;ci<chs.length;ci++){if (chs[ci].quizs && chs[ci].quizs.length>0) { var q0=chs[ci].quizs[0]; console.log('[MOOC Reminder] quiz0 keys:', Object.keys(q0)); if (q0.test) console.log('[MOOC Reminder] quiz0.test keys:', Object.keys(q0.test)); console.log('[MOOC Reminder] quiz0 name:', q0.name); break; } } } } catch(e) {}
-        }
-
         var newExamRawData = '';
         if (courseIsSpoc) {
           newExamRawData = await fetchNewExamList(c.termId);
@@ -981,17 +960,15 @@
     // 逐个发送 COURSE_API_DATA 给 SW 处理
     for (var j = 0; j < results.length; j++) {
       try {
-        var swResp = await chrome.runtime.sendMessage({
+        await chrome.runtime.sendMessage({
           type: 'COURSE_API_DATA',
           course: results[j].course,
           rawData: results[j].rawData,
           ...(results[j].newExamRawData ? { newExamRawData: results[j].newExamRawData } : {}),
           userId: readPageUserId()
         });
-        console.log('[MOOC Reminder] COURSE_API_DATA response for', results[j].course.courseId, ':', JSON.stringify(swResp));
       } catch { console.debug('[MOOC Reminder] COURSE_API_DATA send failed for', results[j].course.courseId); }
     }
-    console.log('[MOOC Reminder] Batch API fetch done:', results.length, 'courses fetched');
     return results;
   }
 

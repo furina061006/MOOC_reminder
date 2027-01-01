@@ -30,7 +30,6 @@
 
     if (tid) {
       document.documentElement.setAttribute('data-mooc-real-termid', tid);
-      console.log('[MOOC Reminder] SPOC tid bridge: real termId =', tid);
     } else {
       console.debug('[MOOC Reminder] SPOC tid bridge: no termId found');
     }

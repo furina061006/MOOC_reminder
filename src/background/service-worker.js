@@ -353,7 +353,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
       break;
     case 'badge-refresh':
       await updateBadgeFromStorage();
-      // 更新检查搭 12h 周期的便车，不额外增加 SW 唤醒（见 CLAUDE.md 调度策略）
+      // 更新检查搭 12h 周期的便车，不额外增加 SW 唤醒（见 .dsh/agents/scheduling.md）
       await checkForUpdates();
       break;    case 'daily-digest':
       await sendDailyDigestNotification();
@@ -548,9 +548,6 @@ const MESSAGE_HANDLERS = {
       const mergedRawData = msg.newExamRawData
         ? mergeNewExamListIntoTermDto(msg.rawData, msg.newExamRawData)
         : msg.rawData;
-      if (msg.newExamRawData && mergedRawData !== msg.rawData) {
-        console.log('[MOOC Reminder] New-exam list merged for', course.courseId, 'term', course.termId);
-      }
       const items = apiExtractHomework(mergedRawData, course);
       if (items.length === 0) {
         // A successful API response can legitimately contain no assessable items.
@@ -2740,38 +2737,12 @@ function apiExtractHomework(input, course) {
         // 内嵌 JSON 字符串（如 jsonContent, outline 等字段可能存为 JSON 文本）
         var embedded = apiCoerceJson(v);
         if (embedded && typeof embedded === 'object') {
-          console.log('[MOOC Reminder] apiExtractHomework: found embedded JSON in key "' + key + '" len=' + v.length);
           visit(embedded, nextChapter, nextLesson);
         }
       }
     }
   }
   visit(data, '', '');
-  console.log('[MOOC Reminder] apiExtractHomework: visited', visited, 'nodes, found', out.length, 'candidate items for', course.courseId, course.courseName || '');
-  if (out.length === 0) {
-    // 诊断：输出数据中的关键字段帮助定位
-    var topKeys = data ? Object.keys(data) : [];
-    console.log('[MOOC Reminder] apiExtractHomework: top-level keys:', topKeys);
-    var resultObj = data && data.result;
-    if (resultObj && typeof resultObj === 'object') {
-      console.log('[MOOC Reminder] apiExtractHomework: result keys:', Object.keys(resultObj));
-      // 遍历 result 所有直接子级，找出哪个有 chapters/lessons/units/homework 相关结构
-      for (var rk in resultObj) {
-        if (Object.prototype.hasOwnProperty.call(resultObj, rk) && typeof resultObj[rk] === 'object' && resultObj[rk] !== null) {
-          var subKeys = Object.keys(resultObj[rk]).slice(0, 15);
-          console.log('[MOOC Reminder] result.' + rk + ' keys:', subKeys);
-        }
-      }
-    } else if (data && typeof data === 'object') {
-      // result 不在顶层，遍历 data 所有直接子级
-      for (var dk in data) {
-        if (Object.prototype.hasOwnProperty.call(data, dk) && typeof data[dk] === 'object' && data[dk] !== null) {
-          subKeys = Object.keys(data[dk]).slice(0, 15);
-          console.log('[MOOC Reminder] data.' + dk + ' keys:', subKeys);
-        }
-      }
-    }
-  }
   // 去重：名字几乎相同且共前缀的噪音项（如 "期末测试题" vs "期末测试"）。
   //
   // 只能在**同一个 chapter + lesson 容器内**合并。2026-10 智慧慕课
@@ -2813,7 +2784,7 @@ function apiExtractHomework(input, course) {
 
   if (nearMisses.length > 0) {
     // Deliberately actionable: when a course looks like it is missing items, this
-    // line names the contentType the gate rejected. See CLAUDE.md「抓不到/抓不全条目」.
+    // line names the contentType the gate rejected. See .dsh/agents/troubleshooting.md.
     console.log('[MOOC Reminder] apiExtractHomework: ' + nearMisses.length +
       ' 个节点有名字+截止/分数但被类型门槛拦下（若某课程条目缺失，先看这里）:', JSON.stringify(nearMisses));
   }
@@ -2829,7 +2800,6 @@ async function getCsrfKey() {
     try {
       const cookie = await chrome.cookies.get({ url: ICOURSE_ORIGIN + '/', name: name });
       if (cookie && cookie.value) {
-        console.log('[MOOC Reminder] Found CSRF cookie:', name);
         return cookie.value;
       }
     } catch {
