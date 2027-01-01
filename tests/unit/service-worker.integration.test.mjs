@@ -1482,7 +1482,9 @@ test('the same exam arriving from term DTO and Flight data is stored once', asyn
   assert.equal(res.success, true);
   const exams = h.storageData.get('homework_items').filter((i) => i.type === 'exam');
   assert.equal(exams.length, 1, 'the two payload shapes refer to one platform exam');
-  assert.equal(exams[0].deadline, '2027-01-07T23:30:00+08:00');
+  // Deadline strings carry the runner's local offset; compare the instant so the
+  // test is independent of the CI machine's timezone.
+  assert.equal(new Date(exams[0].deadline).getTime(), deadline, 'the merged exam keeps the original instant');
 });
 
 test('reconcile collapses two already-stored copies of the same exam', async () => {
