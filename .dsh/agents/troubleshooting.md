@@ -126,8 +126,9 @@ Flight 的 `outline.exams[]`（短标题、UID 无章节上下文）。平台 `e
 **互评作业**：先看条目字段（SW Console 用 `tools/diagnostics/dump-extension-state.js` 或 `chrome.storage.local.get('homework_items')`）：
 
 - `type: 'homework'`、`enableEvaluation: true`、`usedTryCount > 0`、`scorePubStatus !== 2`、`testId` 非空 → 应该进入 DWR 查询；
-- 字段齐全但 `peerReviewDone` 缺失时，看 SW Console 是否出现 `互评状态查询跳过：无法解析 userId`。新版学习页的 userId 由 content script 随 `COURSE_API_DATA` 上报；**重载扩展后必须刷新课程页**，已有标签页里的旧 content script 不会自动更新；
-- 用页面上的 `webUser.id` 直接请求 DWR 若返回 `stepEvaluated:true, stepSelfEvaluated:true`，说明查询参数与登录态正常，问题只在 userId 解析，而不是筛选条件。
+- 字段齐全但 `peerReviewDone` 缺失时，看 SW Console 是否出现 `互评状态查询跳过：无法解析 userId`，或 `互评状态查询：N 份待查，成功 0 份`。新版学习页的 userId 由 content script 随 `COURSE_API_DATA` 上报；**重载扩展后必须刷新课程页**，已有标签页里的旧 content script 不会自动更新；
+- 新增日志 `互评状态查询 userId 来源：内容脚本页面|SW 回退` 与 `互评 DWR 直连失败：HTTP …` 用来区分「userId 没拿到」「userId 来源不对」「DWR 请求通道失败」。2027-01-01 Quark 的案例是来源为「SW 回退」附近仍能解析出 id，但 SW 直连两次都无结果；现在会优先走发送页面的同源 fetch，SW 直连只作后备；
+- 用页面上的 `webUser.id` 直接请求 DWR 若返回 `stepEvaluated:true, stepSelfEvaluated:true`，说明查询参数与登录态正常，问题在 userId 解析或请求通道，而不是筛选条件。
 
 **SPOC 考试**：大学物理（二）等页面的「慕课期末考试」要在「源课程内容」旧卡片里有明确的
 `.j-status`（如「答案已成功提交！请耐心等待成绩公布」）；模拟电子技术基础这类新版卡片则看
@@ -135,8 +136,10 @@ Flight 的 `outline.exams[]`（短标题、UID 无章节上下文）。平台 `e
 旧版源课程卡片不一定有 `.u-examInfoItem`（2027-01-01 真实页面就没有），不要拿它当门槛；`.fIbzU` 是
 CSS module 哈希类，代码另有「数字考试 id + 有效提交次数」兜底。若卡片确实没有明确状态（例如源课程
 「期末测试」既无 `.j-status` 也无有效提交次数），仍应保持「手动确认」。重载扩展后同样需要刷新课程页，
-让新的 content script 上报一次 DOM 状态；可对比 `homework_items` 里的 `examSubmitted`、
-`examSubmittedSource` 与 SW Console 的 `PAGE_SPOC_EXAMS` 日志。
+**并且要真正打开/刷新 SPOC 的考试列表页**（后台 API 刷新只读 DTO，不会产生 DOM 上报）；
+可对比 `homework_items` 里的 `examSubmitted`、`examSubmittedSource` 与 SW Console 的
+`PAGE_SPOC_EXAMS: N card(s) … classified / updated` 日志。若 Console 完全没有这行，
+说明上报的 content script 没在 SPOC 考试页上运行，而不是新卡片没解析出来。
 
 ### 只抓到几条，而且名字很通用（「本周作业」这类）
 

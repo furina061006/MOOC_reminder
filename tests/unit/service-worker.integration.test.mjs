@@ -2274,6 +2274,53 @@ test('COURSE_API_DATA 使用内容脚本上报的 userId 查询 DWR', async () =
   assert.equal(storedItems()[0].checkedOff, true);
 });
 
+test('COURSE_API_DATA 优先通过内容脚本页面代理查询 DWR', async () => {
+  // 2027-01-01 Quark: SW direct fetch produced no usable DWR result. The sender
+  // page is same-origin with the course site, so prefer its fetch.
+  const course = seedPeerReviewCourse();
+  h.setCookieGetResponder(async () => null);
+  const proxyCalls = [];
+  const directCalls = [];
+  h.setTabMessageResponder(async (tabId, msg) => {
+    if (msg && msg.type === 'EVALUATE_DWR_FETCH') {
+      proxyCalls.push({ tabId, msg });
+      return { success: true, status: 200, text: EVAL_DWR_DONE };
+    }
+    return true;
+  });
+  setFetchResponder(async (url) => {
+    directCalls.push(String(url));
+    throw new Error('SW direct DWR fetch should not be used when the page proxy works');
+  });
+  try {
+    const res = await sendMessage(
+      {
+        type: 'COURSE_API_DATA',
+        course,
+        rawData: peerReviewPayload(),
+        userId: '1000000100'
+      },
+      { tab: { id: 84 } }
+    );
+
+    assert.equal(res.success, true);
+    assert.equal(proxyCalls.length, 1);
+    assert.equal(proxyCalls[0].tabId, 84);
+    assert.equal(
+      proxyCalls[0].msg.url,
+      'https://www.icourse163.org/dwr/call/plaincall/MocEvaluateBean.getEvaluateStatus.dwr'
+    );
+    assert.match(proxyCalls[0].msg.body, /c0-param0=NUMBER:1258596664/);
+    assert.match(proxyCalls[0].msg.body, /c0-param1=NUMBER:1000000100/);
+    assert.equal(directCalls.length, 0);
+    assert.equal(storedItems()[0].peerReviewDone, true);
+    assert.equal(storedItems()[0].checkedOff, true);
+  } finally {
+    h.setTabMessageResponder(null);
+    setFetchResponder(async () => { throw new Error('offline (test stub)'); });
+  }
+});
+
 test('COURSE_API_DATA 在 Cookie 缺失时从个人中心链接解析 userId', async () => {
   const course = seedPeerReviewCourse();
   h.setCookieGetResponder(async () => null);

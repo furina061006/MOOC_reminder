@@ -11,13 +11,14 @@
 | [`changelog.md`](changelog.md) | 面向用户的版本更新记录（可感知的新增 / 变更 / 修复） |
 | [`architecture.md`](architecture.md) | 2026-09-01 的完整架构快照 —— **历史存档**，现行事实见 [`../agents/`](../agents/) |
 
-## 按日期（共 36 篇）
+## 按日期（共 37 篇）
 
-### 2027-01（3 篇）
+### 2027-01（4 篇）
 
 | 日期 | 主题 |
 | --- | --- |
 | 2027-01-01 | [新版普通课程考试完成状态自动检测](2027-01-01-exam-auto-detection.md) |
+| 2027-01-01 | [互评 DWR 改走课程页同源请求](2027-01-01-peer-review-page-proxy.md) |
 | 2027-01-01 | [互评 userId 解析修复 + 旧版 SPOC 考试 DOM 自动检测](2027-01-01-spoc-exam-and-peer-userid.md) |
 | 2027-01-01 | [SPOC 新版考试卡片与「有效提交次数」自动检测](2027-01-01-spoc-new-exam-card.md) |
 

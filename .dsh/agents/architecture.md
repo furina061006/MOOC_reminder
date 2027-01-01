@@ -75,7 +75,8 @@ SW
 ### 消息协议
 
 - `BATCH_API_FETCH {courses, proxyJobId?}` — SW → CS，触发批量 API 抓取；正常路径发给最近活跃学习页，临时路径附带持久化任务 ID。`courses[]` 的 `termId` 是抓取用的 termId（SPOC 下为 `activeTermId`）、`courseType` 由 `activeTermId` 推导（见关键不变量 9），**不含路由 URL**
-- `COURSE_API_DATA {course, rawData, userId?}` — CS → SW，API 原始响应。`course` 只声明「抓到了什么」（courseId / 抓取 termId / courseType / 来源页 URL）；点击目标与 SPOC 证据由 SW 从存储的 Course 记录解析（`resolveCourseForExtraction`）。`userId` 是当前页面解析出的登录用户 id，仅用于本轮 DWR 互评查询，不写入 storage。
+- `COURSE_API_DATA {course, rawData, userId?}` — CS → SW，API 原始响应。`course` 只声明「抓到了什么」（courseId / 抓取 termId / courseType / 来源页 URL）；点击目标与 SPOC 证据由 SW 从存储的 Course 记录解析（`resolveCourseForExtraction`）。`userId` 是当前页面解析出的登录用户 id，仅用于本轮 DWR 互评查询，不写入 storage。SW 会把发送方 tab id 一并传入互评查询，优先经该页面的 `EVALUATE_DWR_FETCH` 代理发 DWR。
+- `EVALUATE_DWR_FETCH {url, body}` — SW → CS（只在互评查询有发送方标签页时）；内容脚本用页面同源 fetch 请求 `MocEvaluateBean.getEvaluateStatus.dwr`，把 `{success, status, text}` 回给 SW。SW 直连保留为无标签页/代理失败时的后备。
 - `PAGE_SPOC_EXAMS {courseId, termId, routeTermId, exams[]}` — CS(main.js，仅 SPOC 页) → SW；上报旧版/新版 SPOC 考试卡片的原始标题、`.j-status`、按钮与「有效提交次数」，SW 用 `classifySpocExamStatus()` 分类后更新匹配的考试条目（`examSubmittedSource: 'spoc-dom'`）。`termId` 是源课程真实 term、`routeTermId` 是路由 `?tid=`，两个 term 的条目都匹配。页面加载、批量 API 返回后及 3 秒重试各上报一次。
 - `COURSE_UPDATE {courseId, activeTermId, courseName, courseType, routeUrl}` — CS(main.js，**仅在真实 SPOC 页发起**) → SW；持久化 SPOC 真实 termId，并把 `routeUrl`（`window.location.href`）冻结为 `course.pageUrl`
 - `COURSE_LINKS {courses[]}` — CS → SW；上报课程。**学习页只由 main.js 自报**（`courseType` 按 URL 前缀判定，名字读自真实课程页 = 权威）；**其它页面**才由 course-discovery 采集锚点，`courseType` 仅按 href 是否含 `/spoc/` 判定，属**弱信号**：弱信号只允许**填空**课程名，不能覆盖已有名字（锚点文本可能是章节名 —— 2026-09-23 的幽灵课程就是这么来的，见 [troubleshooting](troubleshooting.md)）

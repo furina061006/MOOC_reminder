@@ -87,6 +87,10 @@
     return '';
   }
 
+  // 互评 DWR 由页面上下文发出时 Origin 是课程站，且登录态与页面一致。SW 直连
+  // 保留为后备；部分浏览器/环境下 SW 携带 Origin 的请求会被 DWR 拒绝。
+  var EVALUATE_DWR_URL = 'https://www.icourse163.org/dwr/call/plaincall/MocEvaluateBean.getEvaluateStatus.dwr';
+
   function spocText(node) {
     return node ? String(node.textContent || '').replace(/\s+/g, ' ').trim() : '';
   }
@@ -397,6 +401,29 @@
     // 尽早注册消息监听器，确保 BATCH_API_FETCH 不丢失
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (!msg || typeof msg !== 'object') return false;
+      // SW 请求互评 DWR 时优先走本页：同源 POST，Origin 与页面一致，不依赖
+      // chrome-extension:// 环境的 CORS/请求头行为。SW 仍保留直连后备。
+      if (msg.type === 'EVALUATE_DWR_FETCH') {
+        if (msg.url !== EVALUATE_DWR_URL) {
+          try { sendResponse({ success: false, error: 'Unexpected URL' }); } catch { /* port closed */ }
+          return false;
+        }
+        fetch(EVALUATE_DWR_URL, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'text/plain; charset=UTF-8' },
+          body: String(msg.body || '')
+        }).then(function (resp) {
+          return resp.text().then(function (text) {
+            return { success: !!resp.ok, status: resp.status, text: text };
+          });
+        }).then(function (result) {
+          try { sendResponse(result); } catch { /* port closed */ }
+        }).catch(function (e) {
+          try { sendResponse({ success: false, error: e.message }); } catch { /* port closed */ }
+        });
+        return true;
+      }
       if (msg.type === 'BATCH_API_FETCH') {
         console.log('[MOOC Reminder] BATCH_API_FETCH received, courses:', (msg.courses||[]).length);
         batchApiFetch(msg.courses || []).then(results => {

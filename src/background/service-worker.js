@@ -437,7 +437,33 @@ async function resolveEvaluateUserId(course) {
   return '';
 }
 
-async function fetchEvaluateStatus(testId, userId) {
+async function fetchEvaluateStatus(testId, userId, proxyTabId) {
+  const body = buildEvaluateDwrBody(testId, userId);
+
+  // Prefer the page that just reported API data: its fetch keeps the course-site
+  // Origin and the page's login context, so it avoids SW-specific Origin/CORS
+  // failures (2027-01-01 Quark: SW direct fetch returned no usable result).
+  if (proxyTabId != null) {
+    try {
+      const proxied = await withTimeout(
+        chrome.tabs.sendMessage(proxyTabId, {
+          type: 'EVALUATE_DWR_FETCH',
+          url: EVALUATE_DWR_URL,
+          body
+        }),
+        EVALUATE_DWR_TIMEOUT_MS,
+        'evaluate DWR proxy timeout'
+      );
+      if (proxied && proxied.success && typeof proxied.text === 'string') {
+        const parsed = parseEvaluateStatusResponse(proxied.text);
+        if (parsed) return parsed;
+      }
+      console.debug('[MOOC Reminder] 互评 DWR 页面代理未返回可用结果，改用 SW 直连');
+    } catch (e) {
+      console.debug('[MOOC Reminder] 互评 DWR 页面代理失败，改用 SW 直连：', e.message);
+    }
+  }
+
   try {
     const resp = await withTimeout(
       fetch(EVALUATE_DWR_URL, {
@@ -448,14 +474,18 @@ async function fetchEvaluateStatus(testId, userId) {
           // 扩展上下文默认 Origin 是 chrome-extension://，会被 DWR 以 403 拒绝
           'Origin': ICOURSE_ORIGIN
         },
-        body: buildEvaluateDwrBody(testId, userId)
+        body
       }),
       EVALUATE_DWR_TIMEOUT_MS,
       'evaluate DWR timeout'
     );
-    if (!resp || !resp.ok) return null;
+    if (!resp || !resp.ok) {
+      console.warn('[MOOC Reminder] 互评 DWR 直连失败：HTTP', resp && resp.status);
+      return null;
+    }
     return parseEvaluateStatusResponse(await resp.text());
-  } catch {
+  } catch (e) {
+    console.warn('[MOOC Reminder] 互评 DWR 直连请求异常：', e.message);
     return null;
   }
 }
@@ -465,20 +495,22 @@ function normalizeUserIdHint(value) {
   return /^\d{4,}$/.test(text) ? text : '';
 }
 
-async function queryPeerReviewStatuses(candidates, course, userIdHint) {
+async function queryPeerReviewStatuses(candidates, course, userIdHint, proxyTabId) {
   if (!candidates.length) return {};
-  const userId = normalizeUserIdHint(userIdHint) || await resolveEvaluateUserId(course);
+  const hint = normalizeUserIdHint(userIdHint);
+  const userId = hint || await resolveEvaluateUserId(course);
   if (!userId) {
     console.warn('[MOOC Reminder] 互评状态查询跳过：无法解析 userId');
     return {};
   }
+  console.log('[MOOC Reminder] 互评状态查询 userId 来源：', hint ? '内容脚本页面' : 'SW 回退');
 
   const statusByTestId = {};
   let cursor = 0;
   async function worker() {
     while (cursor < candidates.length) {
       const item = candidates[cursor++];
-      const status = await fetchEvaluateStatus(item.testId, userId);
+      const status = await fetchEvaluateStatus(item.testId, userId, proxyTabId);
       if (status) statusByTestId[item.testId] = status;
     }
   }
@@ -488,11 +520,11 @@ async function queryPeerReviewStatuses(candidates, course, userIdHint) {
 }
 
 // 所有“提取 → 合并”入口共用：页面抓取（COURSE_API_DATA）与后台刷新（apiRefreshCourse）。
-async function enrichAndReconcile(course, items, userIdHint) {
+async function enrichAndReconcile(course, items, userIdHint, proxyTabId) {
   const candidates = pickPeerReviewItems(items);
   if (candidates.length > 0) {
     try {
-      const statusMap = await queryPeerReviewStatuses(candidates, course, userIdHint);
+      const statusMap = await queryPeerReviewStatuses(candidates, course, userIdHint, proxyTabId);
       const stats = applyPeerReviewStatuses(items, statusMap);
       if (stats.queried === candidates.length) {
         console.log(`[MOOC Reminder] 互评状态查询：${candidates.length} 份待查，互评+自评已完成 ${stats.completed} 份`);
@@ -508,7 +540,7 @@ async function enrichAndReconcile(course, items, userIdHint) {
 
 const MESSAGE_HANDLERS = {
   // Content script proxies API results (page-context same-origin fetch)
-  async COURSE_API_DATA(msg) {
+  async COURSE_API_DATA(msg, sender) {
     if (!msg.course || !msg.rawData) return { success: false, error: 'Invalid payload' };
     try {
       const course = await resolveCourseForExtraction(msg.course);
@@ -520,7 +552,10 @@ const MESSAGE_HANDLERS = {
         console.log('[MOOC Reminder] COURSE_API_DATA: 0 items extracted for', course.courseId, '(courseName:', course.courseName || '?', 'rawData len:', (msg.rawData||'').length, ')');
         return { success: true, itemCount: 0 };
       }
-      const result = await enrichAndReconcile(course, items, msg.userId);
+      const proxyTabId = sender && sender.tab && Number.isInteger(sender.tab.id)
+        ? sender.tab.id
+        : null;
+      const result = await enrichAndReconcile(course, items, msg.userId, proxyTabId);
       await updateBadgeFromStorage();
       await chrome.storage.local.set({ [KEYS.LAST_SYNC]: new Date().toISOString() });
       console.log(`[MOOC Reminder] Course API data: ${items.length} items from ${course.courseId} (${course.courseName || ''})`);
@@ -561,7 +596,7 @@ const MESSAGE_HANDLERS = {
   // server-side React Flight data; main.js forwards the raw inline scripts here.
   // This is a fallback: it only adds items, and reconcile dedups them by UID with
   // anything the termDto RPC already returned.
-  async PAGE_RSC_DATA(msg) {
+  async PAGE_RSC_DATA(msg, sender) {
     if (!msg.course || typeof msg.text !== 'string') {
       return { success: false, error: 'Invalid payload' };
     }
@@ -590,7 +625,10 @@ const MESSAGE_HANDLERS = {
         }
       }
     });
-    const result = await MESSAGE_HANDLERS.COURSE_API_DATA({ course: msg.course, rawData, userId: msg.userId });
+    const result = await MESSAGE_HANDLERS.COURSE_API_DATA(
+      { course: msg.course, rawData, userId: msg.userId },
+      sender
+    );
     return { ...result, found: true };
   },
 

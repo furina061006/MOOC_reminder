@@ -81,8 +81,9 @@ function apiDetectPhase(node) {
 - 查询失败 / 缺少 `userId` / 无 `testId` / 解析失败 → **不写** `peerReviewDone`（未知，绝不因此抑制提醒）；
 - reconcile 保护（`preservePeerReviewCompletion`，UID 主分支与次级去重分支共用）：已有 `peerReviewDone: true` 的条目在后续查询没有结果（`undefined`）时沿用完成状态；明确返回 `false` 才允许翻回未完成。
 
+- **请求通道**：`COURSE_API_DATA`/`PAGE_RSC_DATA` 有发送方标签页时，SW 优先把 DWR 请求交给该页面的内容脚本做**同源 fetch**（`EVALUATE_DWR_FETCH`），浏览器自动带课程站 Origin；SW 直连作为无标签页或页面代理失败时的后备。2027-01-01 Quark 实测 SW 直连没有拿到可用结果（`成功 0 份`），同源代理路径是修复。
 - **请求头**：SW 直接 fetch DWR 时必须显式设置 `Origin: https://www.icourse163.org`；扩展上下文默认的 `Origin: chrome-extension://…` 会被服务端以 403 拒绝（2026-12-27 真实 Edge 扩展环境验证）。
-- **userId 解析顺序**：内容脚本随 `COURSE_API_DATA` 上报的当前页面 userId（`xhr-hook-page.js` 写入的 `data-mooc-userid` / 顶栏个人中心链接 / 内联 `webUser`）→ Cookie `NETEASE_WDA_UID` → SW 直连课程页 HTML 的 `webUser.id`、`home.htm?userId=` 或 `userId` JSON。新版学习页由 content script 直接上报最可靠；SW 直连拿不到时仍保持未知，不会误标完成。
+- **userId 解析顺序**：内容脚本随 `COURSE_API_DATA` 上报的当前页面 userId（`xhr-hook-page.js` 写入的 `data-mooc-userid` / 顶栏个人中心链接 / 内联 `webUser`）→ Cookie `NETEASE_WDA_UID` → SW 直连课程页 HTML 的 `webUser.id`、`home.htm?userId=` 或 `userId` JSON。新版学习页由 content script 直接上报最可靠；SW 直连拿不到时仍保持未知，不会误标完成。Console 会打印 userId 来源（不打印 id 本身）。
 
 **限制**：DWR 是平台页面内部接口，改版可能失效；失效时只是退回原来的「手动确认」行为，不会误标完成。
 

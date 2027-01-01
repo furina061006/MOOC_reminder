@@ -129,7 +129,9 @@ scriptSessionId=${scriptSessionId}
 - `batchId` 必带；缺失时服务端不返回正常回调。
 - 响应是文本：`//#DWR-INSERT\n//#DWR-REPLY\ndwr.engine._remoteHandleCallback('1','0',{…});`，字段 `stepSubmitted` / `stepTrained` / `stepEvaluated` / `stepSelfEvaluated`。
 - **只有 `stepEvaluated === true && stepSelfEvaluated === true` 才算互评+自评完成**；异常回调、缺字段、解析失败一律按「未知」处理，不抑制提醒。
-- 该接口按显式 `(testId, userId)` 查询，不依赖 Referer/UA；但 **DWR 校验 `Origin`**：扩展上下文默认发出的 `Origin: chrome-extension://…` 会被 403 拒绝，SW 必须显式设置 `Origin: https://www.icourse163.org`（与 `apiFetchRpcTermDto`/`apiFetchDwrTermDto` 一致）。`host_permissions` 已含 icourse163，因此 **SW 直接 `fetch`**（并发上限 4、超时 15 秒，复用 `withTimeout`），不需要经过内容脚本代理；userId 缺失时 SW 也直接抓取课程页 HTML。2026-12-27 已在真实 Edge 扩展环境实测：不带 Origin 返回 403，带 Origin 返回 200 及 `stepEvaluated:true, stepSelfEvaluated:true`。
+- 该接口按显式 `(testId, userId)` 查询，不依赖 Referer/UA；但 **DWR 校验 `Origin`**：扩展上下文默认发出的 `Origin: chrome-extension://…` 会被 403 拒绝，SW 必须显式设置 `Origin: https://www.icourse163.org`（与 `apiFetchRpcTermDto`/`apiFetchDwrTermDto` 一致）。2026-12-27 已在真实 Edge 扩展环境实测：不带 Origin 返回 403，带 Origin 返回 200 及 `stepEvaluated:true, stepSelfEvaluated:true`。
+- **2027-01-01 Quark 实测**：SW 直连两次互评查询均未得到可用结果（Console：`互评状态查询：2 份待查，成功 0 份`），而同一个用户 id/报文用 curl 请求返回正常。现在优先经发送 API 数据的那个标签页的内容脚本做**同源 fetch**（`EVALUATE_DWR_FETCH`；浏览器自动带课程站 Origin，不手动设置），SW 直连保留为无标签页/代理失败时的后备。Console 会打印 `互评状态查询 userId 来源：内容脚本页面|SW 回退`，直连失败时打印 HTTP 状态；内容脚本同源回包中的原始 DWR 文本仍由 SW 的 `parseEvaluateStatusResponse()` 解析。
+- 无标签页（后台刷新且没有可代理页面）时仍由 SW 直连并抓取课程页 HTML 解析 userId；`host_permissions` 已含 icourse163，并发上限 4、超时 15 秒。
 
 ### SPOC 考试状态: 页面 `.j-status` 与「有效提交次数」
 
