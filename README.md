@@ -103,6 +103,7 @@
 ## 致谢
 
 感谢 [@puresky271](https://github.com/puresky271) 贡献桌面通知、设置页、日历导出、SVG 图标系统与测试体系。
+感谢 [@DIM0x](https://github.com/DIM0x) 贡献互评完成状态自动检测（[PR #17](https://github.com/furina061006/MOOC_reminder/pull/17)）。
 完整名单与合并记录 → [`docs/contributors.md`](https://github.com/furina061006/MOOC_reminder/blob/main/docs/contributors.md)
 
 ## 许可证
