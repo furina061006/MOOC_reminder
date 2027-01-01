@@ -65,7 +65,7 @@ import {
   resolveDownloadTarget
 } from '../shared/update-check.js';
 import { extractLearnOutlines, hasUsableExam } from '../shared/next-flight.js';
-import { resolveExamSubmission, classifySpocExamStatus } from '../shared/exam-status.js';
+import { resolveExamSubmission, resolveLegacyExamSubmission, classifySpocExamStatus } from '../shared/exam-status.js';
 import {
   NETEASE_UID_COOKIE,
   EVALUATE_DWR_URL,
@@ -2660,6 +2660,9 @@ function apiExtractHomework(input, course) {
         // 新版普通课程考试：平台自己的卡片判定优先看每个子卷的
         // submitStatus / usedTryCount（不认顶层 status，见 exam-status.js）。
         var examSubmitted = isExamNode ? resolveExamSubmission(node) : null;
+        // 旧版 SPOC 源课程的 inner test 用 userSubmitStatus 表示已提交；平台
+        // 卡片也是读这个字段显示「答案已成功提交」。新版 parts[] 优先。
+        if (isExamNode && examSubmitted == null) examSubmitted = resolveLegacyExamSubmission(node);
         var legacyDone = (score != null && totalScore != null && score > 0)
                 || (submitted && !inPeerReview)
                 || apiHasCompletedText(node, 0);

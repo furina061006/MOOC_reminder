@@ -18,7 +18,7 @@
  * DOM scraper regardless of icourse163's internal id scheme.
  */
 
-import { resolveExamSubmission } from './exam-status.js';
+import { resolveExamSubmission, resolveLegacyExamSubmission } from './exam-status.js';
 
 export const ICOURSE_ORIGIN = 'https://www.icourse163.org';
 export const CSRF_COOKIE_NAME = 'NTESSTUDYSI';
@@ -368,6 +368,9 @@ export function extractHomeworkFromTermDto(input, course) {
         // 新版普通课程考试：平台自己的卡片判定优先看每个子卷的
         // submitStatus / usedTryCount（不认顶层 status，见 exam-status.js）。
         let examSubmitted = isExamNode ? resolveExamSubmission(node) : null;
+        // 旧版 SPOC 源课程的 inner test 用 userSubmitStatus 表示已提交；平台
+        // 卡片也是读这个字段显示「答案已成功提交」。新版 parts[] 优先。
+        if (isExamNode && examSubmitted == null) examSubmitted = resolveLegacyExamSubmission(node);
         const legacyDone = (score != null && totalScore != null && score > 0)
           || (submitted && !inPeerReview)
           || hasCompletedText(node, 0);

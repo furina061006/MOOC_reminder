@@ -40,6 +40,47 @@ export function resolveExamSubmission(exam) {
   return allSubmitted;
 }
 
+const LEGACY_HW_STATUS_SUBMITTED = 2;
+const LEGACY_QUIZ_SUBMIT_VALID = 0;
+
+function legacyTestSubmitted(test) {
+  if (!test || typeof test !== 'object') return null;
+  // Platform fixture: HW_STATUS_SUBMITTED === 2. Draft/unknown is not a
+  // negative signal; it just leaves the decision to other evidence.
+  if (Number(test.userSubmitStatus) !== LEGACY_HW_STATUS_SUBMITTED) return null;
+  // The legacy objective-paper card only renders 「已成功提交/成绩」 when
+  // userEffectStatus is not its QUIZ_SUBMIT_VALID sentinel; subjective papers
+  // use userSubmitStatus alone. Match the platform's own positive display.
+  const objective = test.objTotalScore != null || test.objTotalMark != null;
+  if (objective && test.userEffectStatus != null &&
+      Number(test.userEffectStatus) === LEGACY_QUIZ_SUBMIT_VALID) {
+    return null;
+  }
+  return true;
+}
+
+/**
+ * Legacy SPOC / source-term exams (大学物理「慕课期末考试」、模拟电子
+ * 「模拟电子技术基础期末考试试卷」) carry submission state on the inner
+ * `objectTest` / `subjectTest` DTO as `userSubmitStatus`. The legacy page
+ * reads exactly that field to render 「答案已成功提交」. Only promote explicit
+ * submitted evidence; everything else stays unknown so DOM can still fill it.
+ */
+export function resolveLegacyExamSubmission(exam) {
+  if (!exam || typeof exam !== 'object') return null;
+  const subTests = [exam.objectTest, exam.subjectTest]
+    .filter(test => test && typeof test === 'object');
+  if (subTests.length > 0) {
+    for (const test of subTests) {
+      if (legacyTestSubmitted(test) !== true) return null;
+    }
+    return true;
+  }
+  if (exam.userSubmitStatus != null) return legacyTestSubmitted(exam);
+  if (exam.test && exam.test.userSubmitStatus != null) return legacyTestSubmitted(exam.test);
+  return null;
+}
+
 /**
  * Parse the "有效提交次数" label on the new SPOC exam card. The card renders
  * the label and its value in separate elements, so callers pass the card's text:

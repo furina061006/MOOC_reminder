@@ -463,6 +463,45 @@ test('old exam without a reliable completion signal stays unknown', () => {
   assert.equal('examSubmitted' in items[0], false, 'score alone without totalScore is not a submission signal');
 });
 
+test('old/SPOC exam with userSubmitStatus is auto-detected', () => {
+  const deadline = new Date('2027-01-04T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [{
+      id: 1, name: '第1章',
+      exam: {
+        id: 1234000010, name: '慕课期末考试', contentType: 6, deadline,
+        objTotalScore: 40, score: 40, userSubmitStatus: 2, userEffectStatus: 10
+      }
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '10' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].type, 'exam');
+  assert.equal(items[0].checkedOff, true);
+  assert.equal(items[0].examSubmitted, true);
+});
+
+test('old/SPOC outer exam expands objectTest/subjectTest submission state', () => {
+  const deadline = new Date('2027-01-04T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [{
+      id: 1, name: '第1章',
+      exam: {
+        id: 1234000011, name: '期末考试', contentType: 6, deadline, totalScore: 40,
+        objectTest: {
+          id: 1234000012, name: '慕课期末考试', contentType: 6, deadline,
+          objTotalScore: 40, userSubmitStatus: 2, userEffectStatus: 10
+        }
+      }
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '11' });
+  const inner = items.find(item => item.title === '慕课期末考试');
+  assert.ok(inner, 'the inner objectTest should be extracted');
+  assert.equal(inner.examSubmitted, true);
+  assert.equal(inner.checkedOff, true);
+});
+
 test('a non-exam node with examId:-1 is not promoted to an exam', () => {
   const deadline = new Date('2026-11-06T22:00:00').getTime();
   const dto = dtoWithUnits([

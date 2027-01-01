@@ -3,9 +3,46 @@ import assert from 'node:assert/strict';
 
 import {
   resolveExamSubmission,
+  resolveLegacyExamSubmission,
   classifySpocExamStatus,
   parseSpocValidSubmissionCount
 } from '../../src/shared/exam-status.js';
+
+test('legacy SPOC exam userSubmitStatus=2 is submitted evidence', () => {
+  assert.equal(resolveLegacyExamSubmission({ userSubmitStatus: 2 }), true);
+  assert.equal(resolveLegacyExamSubmission({ userSubmitStatus: 1 }), null);
+  assert.equal(resolveLegacyExamSubmission({ userSubmitStatus: 0 }), null);
+});
+
+test('legacy objective exam with userEffectStatus=0 is not promoted', () => {
+  assert.equal(resolveLegacyExamSubmission({
+    objTotalScore: 40,
+    userSubmitStatus: 2,
+    userEffectStatus: 0
+  }), null);
+  assert.equal(resolveLegacyExamSubmission({
+    objTotalScore: 40,
+    userSubmitStatus: 2,
+    userEffectStatus: 10
+  }), true);
+  // 主观题只看 userSubmitStatus（平台主观题卡片的判定）。
+  assert.equal(resolveLegacyExamSubmission({
+    sbjTotalScore: 40,
+    userSubmitStatus: 2,
+    userEffectStatus: 0
+  }), true);
+});
+
+test('legacy outer exam requires every sub-test to be submitted', () => {
+  assert.equal(resolveLegacyExamSubmission({
+    objectTest: { userSubmitStatus: 2, userEffectStatus: 10 },
+    subjectTest: { userSubmitStatus: 2 }
+  }), true);
+  assert.equal(resolveLegacyExamSubmission({
+    objectTest: { userSubmitStatus: 2, userEffectStatus: 10 },
+    subjectTest: { userSubmitStatus: 1 }
+  }), null);
+});
 
 test('a top-level submitted status does not override an unsubmitted part', () => {
   // Real /exams page snapshot (2027-01-01): top-level status was "submitted"

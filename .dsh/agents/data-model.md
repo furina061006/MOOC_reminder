@@ -33,7 +33,7 @@
 - `testId`: `node.test.id`（与作业节点 id / `homeworkId` 不同），DWR 互评查询参数；旧条目可能没有。
 - `enableEvaluation` / `usedTryCount` / `scorePubStatus`: 筛选互评待查条目所需（DWR 查询候选），两份提取器同步写入。
 - `peerReviewDone`: DWR `getEvaluateStatus` 的查询结果；状态未知时字段缺失，只有明确互评+自评完成才为 `true` 并触发自动完成；reconcile 在后续查询无结果（`undefined`）时保留已确认的 `true`，明确返回 `false` 才允许回退。
-- `examSubmitted`: 考试的提交状态（boolean）；状态未知时字段缺失，popup 据此在「自动检测」与「手动确认」间切换。新版普通课程只看 `parts[].submitStatus` / `usedTryCount`（顶层 `status` 不参与）；旧版/SPOC 考试可由 DTO 的可靠完成信号（`usedTryCount` 等）或 SPOC 页面 `.j-status` / 「有效提交次数」> 0 得出。reconcile 在后续 payload 没有 `examSubmitted` 时保留已确认的 `true`，明确 `false` 才允许回退。
+- `examSubmitted`: 考试的提交状态（boolean）；状态未知时字段缺失，popup 据此在「自动检测」与「手动确认」间切换。新版普通课程只看 `parts[].submitStatus` / `usedTryCount`（顶层 `status` 不参与）；旧版/SPOC 考试可由 DTO 的可靠完成信号（内层 test 的 `userSubmitStatus === 2`、`usedTryCount` 等）或 SPOC 页面 `.j-status` / 「有效提交次数」> 0 得出。reconcile 在后续 payload 没有 `examSubmitted` 时保留已确认的 `true`，明确 `false` 才允许回退。
 - `examSubmittedSource`: 可选，标记 `examSubmitted` 的 DOM 来源。当前仅 `'spoc-dom'`；此类条目可被后续 DOM 上报更新，但不会被 DOM 覆盖 API/parts 已明确写入的 boolean。
 - `courseType`: 'mooc' | 'spoc' | 'manual'；由 `apiExtractHomework` 写入（两份拷贝必须一致，见不变量 12），用于点击跳转时选择 `/learn/` 或 `/spoc/learn/`。旧条目可能没有该字段，因此 `resolveItemUrl(item, courseType)` 支持调用方显式传入课程类型兜底。
 - `pageUrl`: API 条目由 `resolveCourseForExtraction()` 从 `course.pageUrl` 继承——即 SPOC 的真实路由 URL。**它一旦存在，`resolveItemUrl` 完全不看 `courseType`**（不变量 5）。

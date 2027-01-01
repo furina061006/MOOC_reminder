@@ -26,9 +26,9 @@
 | 类型 | 条件 | 判定 |
 |---|---|---|
 | quiz (type:2) | `userScore > 0` | 完成 |
-| 旧版/SPOC 考试（无 parts 级信号） | `usedTryCount > 0`，或 `userScore > 0` 且 `totalScore` 已知 | 完成；写 `examSubmitted: true`，标签「自动检测」 |
-| 旧版/新版 SPOC 考试（DTO 无 `usedTryCount`） | 页面 `.j-status` 明确「已成功提交」等，或卡片「有效提交次数」> 0 | 完成；`examSubmitted: true`、`examSubmittedSource: 'spoc-dom'`，标签「自动检测」 |
-| 旧版/SPOC 考试 | 只有总分/无明确信号，且页面也无明确状态 | 提交状态未知，保持「手动确认」 |
+| 旧版/SPOC 考试（无 parts 级信号） | 内层 test 的 `userSubmitStatus === 2`（客观题另要求 `userEffectStatus !== 0`），或 `usedTryCount > 0`，或 `userScore > 0` 且 `totalScore` 已知 | 完成；写 `examSubmitted: true`，标签「自动检测」 |
+| 旧版/新版 SPOC 考试（DTO 无 `usedTryCount` 且无 `userSubmitStatus`） | 页面 `.j-status` 明确「已成功提交」等，或卡片「有效提交次数」> 0 | 完成；`examSubmitted: true`、`examSubmittedSource: 'spoc-dom'`，标签「自动检测」 |
+| 旧版/SPOC 考试 | 只有总分/无明确信号（无 `userSubmitStatus`、无 `usedTryCount`），且页面也无明确状态 | 提交状态未知，保持「手动确认」 |
 | 显式考试（`taskType`/`nodeType`/`examId`）且有 `parts[]` | 每个子卷 `submitStatus >= 2`（缺失时看 `usedTryCount > 0`） | 所有子卷都明确已提交才完成；缺任一信号 → 未知，保持「手动确认」 |
 | homework 无互评 | `usedTryCount > 0` | 完成 |
 | homework 互评中 (窗口内) | `scorePubStatus:0` + `now < evaluateEnd` | **未完成**；DWR `stepEvaluated && stepSelfEvaluated` 为真 → 完成（自动） |
@@ -89,7 +89,7 @@ function apiDetectPhase(node) {
 
 ### 旧版/新版 SPOC 考试 DOM 状态
 
-旧版 SPOC（如大学物理（二）的「源课程内容」）把考试提交状态直接写在页面卡片上；2026-10 改版后的考试卡片（如模拟电子技术基础）则用「有效提交次数」和「查看答卷」链接。主 DTO 的考试节点可能没有 `usedTryCount`，不能只靠 API。
+旧版 SPOC（如大学物理（二）的「源课程内容」）的提交状态既可以从 `getLastLearnedMocTermDto` 内层 test 的 `userSubmitStatus` 读取（平台卡片就是读这个字段显示「答案已成功提交」），也可以在展开后的页面卡片上读 `.j-status`；2026-10 改版后的考试卡片（如模拟电子技术基础）则用「有效提交次数」和「查看答卷」链接。主 DTO 的考试节点可能没有 `usedTryCount`；仅凭总分 `score` 不能判定，但旧版 `userSubmitStatus` 是明确的 API 证据（见下）。
 
 旧版源课程卡片（`.u-examInfoItem` 在折叠时不在 DOM 里，展开后由模板追加；存在时它带有与存储条目匹配的子考试名）：
 
@@ -115,6 +115,7 @@ function apiDetectPhase(node) {
 ```
 
 - content script 只在 SPOC 页面读取两类卡片，发送 `PAGE_SPOC_EXAMS {courseId, termId, routeTermId, pageUrl, exams[]}`；`termId` 取 `data-mooc-real-termid`（源课程 term），`routeTermId` 取地址栏 `?tid=`（老师/新版考试所在 term），`pageUrl` 用于日志区分内容页/考试页。**两个 term 都可能存同名考试，SW 必须两个都匹配**。
+- **旧版 API 兜底**：`apiExtractHomework` 的两份拷贝在 `parts[]` 无结果时调用 `resolveLegacyExamSubmission(node)`。内层 test 的 `userSubmitStatus === 2`（平台常量 `HW_STATUS_SUBMITTED`）视为已提交；若节点是外层考试、带 `objectTest` / `subjectTest`，则所有子项都满足才算；客观题（带 `objTotalScore`）沿用平台规则，`userEffectStatus === 0` 时不正向。这样**重新导入课程后不用先打开考试页**也能标出已提交；考试页 DOM 仍是补充。
 - 两类卡片读取前都会先检查详情是否存在：新版看 `.hxSoQ` / 文本含 `有效提交次数`，旧版看 `.u-examInfoItem` / `.j-status`。缺失就**只点标题**展开（新版 `.fBcjZ`、旧版 `.j-titleBox`），等详情渲染（最多 2 秒）后读取，再点标题恢复折叠。只点标题，不点「进入考试」。读到的证据按数字卡片 id 缓存在 content script 内存中，同一页面的 3 秒重试/周期探测直接复用，不重复闪烁；没有读到证据时卡片保持展开，让下一次上报再读，避免状态还在加载时来回点击。
 - 新版卡片按 `.fIbzU` 读取；若哈希类名变了，再从 `.fBcjZ` 标题向上找最近的数字 id 容器（以及「数字考试 id + 卡片文本含 `有效提交次数`」）兜底扫描。旧版卡片不在初始 DOM 里要求 `.u-examInfoItem`；它由展开后的 `jst-examObjInfoItem` / `jst-examSbjInfoItem` 模板追加。
 - SW 用纯函数 `classifySpocExamStatus(statusText, buttonText, buttonDisabled, validSubmissionText)` 分类：`.j-status` 明确「已成功提交/已提交/已完成/查看成绩」或「有效提交次数」> 0 → true；明确未提交/未开始或 `有效提交次数：0` → false；只有禁用的「进入考试」等不足以判定 → null。正向证据优先于过期的负向文案。
@@ -184,6 +185,7 @@ API 提供 `contentType` 字段作为类型标识，优先级高于名字正则�
 - `usedTryCount`：`submitStatus` 缺失时的后备（>0 = 已提交）；
 - 顶层 `exam.status` **不能用于完成判定**：2027-01-01 的真实快照里顶层是 `submitted`，但客观题 `submitStatus` 为 0、`usedTryCount` 为 0，页面显示「前往作答」。只看顶层会把未提交考试误标完成、抑制提醒；
 - `src/shared/exam-status.js` 的 `resolveExamSubmission(exam)` 只看 `parts[]`：所有子卷都有明确信号且全部已提交才返回 `true`；任一明确未提交返回 `false`；任一子卷缺信号返回 `null`。三态结果写入 `examSubmitted`（仅 `true`/`false` 时存在），两份提取器同步调用同一函数；
+- `resolveLegacyExamSubmission(exam)` 处理旧版/SPOC：`userSubmitStatus === 2` 才返回 `true`；带 `objectTest`/`subjectTest` 时要求全部满足；客观题 `userEffectStatus === 0` 保持 `null`；其余情况返回 `null`，不写 `false`，不影响 DOM/parts 证据；
 - reconcile 用 `preserveExamCompletion` 在后续旧 DTO 没有 `parts` 数据时保留 `examSubmitted: true` 与完成状态，后续明确 `false` 才允许回退；
 - `main.js` 在 Flight 文本/地址变化时重新上报，因此提交后刷新页面或重新打开 popup 刷新能拿到新状态。
 
