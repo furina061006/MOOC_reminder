@@ -51,10 +51,10 @@ badge-refresh alarm（12h）→ checkForUpdates()
 - 首次仍需登录 icourse163.org 并至少载入过一门课程以保存课程路由；之后无现成课程标签页时会短暂创建非激活代理页，登录失效或页面无法加载时会在 90 秒后失败并清理
 - 网页 DOM/API 改版可能导致选择器/端点失效
 - 不支持跨设备同步 (chrome.storage.local 是设备本地)
-- 互评完成依赖页面内部 DWR 接口；接口改版、登录态异常或读不到用户 id 时退回「手动确认」
-- 新版普通课程考试的自动检测依赖页面内联 Flight 数据中的 `parts[].submitStatus` / `usedTryCount`；旧版、SPOC 或字段缺失时退回「手动确认」
+- 互评完成依赖页面内部 DWR 接口；接口改版、登录态异常或内容脚本/Cookie/页面 HTML 都读不到用户 id 时退回「手动确认」
+- 新版普通课程考试的自动检测依赖页面内联 Flight 数据中的 `parts[].submitStatus` / `usedTryCount`；旧版 SPOC 依赖考试卡片 `.j-status` 的明确状态；两者都缺时退回「手动确认」
 - `NTESSTUDYSI` 是 HttpOnly cookie，需 chrome.cookies API 读取
-- 依赖 CSRF 的 termDto RPC 需由 content script 发起同源 XHR；互评状态 DWR 按显式 `(testId, userId)` 查询，由 SW 直接 `fetch`，且必须显式带 `Origin: https://www.icourse163.org`（扩展默认 Origin 会被 403）
+- 依赖 CSRF 的 termDto RPC 需由 content script 发起同源 XHR；互评状态 DWR 按显式 `(testId, userId)` 查询，userId 可由 content script 随消息上报（最可靠），否则取 Cookie 或课程页 HTML；由 SW 直接 `fetch`，且必须显式带 `Origin: https://www.icourse163.org`（扩展默认 Origin 会被 403）
 - SPOC 页面 `getOpenHomeworkInfo.rpc` 不可用，缺少 submitStatus 补充字段
 - **同一 `courseId` 的 SPOC 与普通 MOOC 无法并存**：`courses` 以 `courseId` 为唯一键，两者会碰撞，目前规则是 SPOC 优先（不变量 11）。若用户同时选修同名 MOOC 与 SPOC，只能看到一个课程分组
 - **SPOC 课程需要至少打开过一次学习页**，才能把真实路由 URL 冻结进 `course.pageUrl`；否则旧的 SPOC 条目只能退回用 `courseType` + 抓取 termId 拼 URL（前缀对，`?tid=` 是 API id）。从旧版本升级后请打开一次 SPOC 课程页

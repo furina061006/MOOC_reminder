@@ -39,10 +39,17 @@ export function parseUserIdFromCookie(cookie) {
 export function parseUserIdFromHtml(html) {
   const text = String(html || '');
   const anchor = /webUser["']?\s*[:=]\s*\{/.exec(text);
-  if (!anchor) return '';
-  const windowText = text.slice(anchor.index, anchor.index + 800);
-  const m = /["{,]\s*"?id"?\s*[:=]\s*["'](\d{4,})["']/.exec(windowText);
-  return m ? m[1] : '';
+  if (anchor) {
+    const windowText = text.slice(anchor.index, anchor.index + 800);
+    const m = /["{,]\s*"?id"?\s*[:=]\s*["'](\d{4,})["']/.exec(windowText);
+    if (m) return m[1];
+  }
+  // New learn shell: the header still links the signed-in user's personal
+  // center, but its inline webUser object may not be present in the fetched HTML.
+  const homeLink = /home\.htm\?[^"'\s<>]*?\buserId=(\d{4,})/.exec(text);
+  if (homeLink) return homeLink[1];
+  const jsonUser = /["']userId["']\s*:\s*["']?(\d{4,})["']?/.exec(text);
+  return jsonUser ? jsonUser[1] : '';
 }
 
 /**

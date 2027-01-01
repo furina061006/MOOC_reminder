@@ -121,6 +121,19 @@ Flight 的 `outline.exams[]`（短标题、UID 无章节上下文）。平台 `e
 无需重置数据。取证可看 SW Console 的 `COURSE_API_DATA` / `PAGE_RSC_DATA` 日志与 `homework_items` 里两条考试的
 `uid` / `homeworkId` / `examId`。
 
+### 互评作业 / 旧版 SPOC 考试仍显示「手动确认」（2027-01）
+
+**互评作业**：先看条目字段（SW Console 用 `tools/diagnostics/dump-extension-state.js` 或 `chrome.storage.local.get('homework_items')`）：
+
+- `type: 'homework'`、`enableEvaluation: true`、`usedTryCount > 0`、`scorePubStatus !== 2`、`testId` 非空 → 应该进入 DWR 查询；
+- 字段齐全但 `peerReviewDone` 缺失时，看 SW Console 是否出现 `互评状态查询跳过：无法解析 userId`。新版学习页的 userId 由 content script 随 `COURSE_API_DATA` 上报；**重载扩展后必须刷新课程页**，已有标签页里的旧 content script 不会自动更新；
+- 用页面上的 `webUser.id` 直接请求 DWR 若返回 `stepEvaluated:true, stepSelfEvaluated:true`，说明查询参数与登录态正常，问题只在 userId 解析，而不是筛选条件。
+
+**旧版 SPOC 考试**：大学物理（二）等页面的「慕课期末考试」要在「源课程内容」旧卡片里有明确的
+`.j-status`（如「答案已成功提交！请耐心等待成绩公布」）才会自动完成；DTO 里 `score` 是总分、`usedTryCount: 0`
+时不能靠 API 判定。若卡片没有明确状态、或页面已经换成不含 `.u-quizHwListItem .u-examInfoItem` 的新版结构，
+仍应保持「手动确认」。重载扩展后同样需要刷新课程页，让新的 content script 上报一次 DOM 状态。
+
 ### 只抓到几条，而且名字很通用（「本周作业」这类）
 
 症状：DTO 里节点数明显多于界面条数，而留下的名字是「本周作业 / 本周测验 / 本周测试」这种通用名。2026-10-21 的实例：智慧慕课 `NEU-1002123005`（`/mooc/learn/…/assessments?tid=1488158441`）八周共 16 条，界面只剩 3 条。

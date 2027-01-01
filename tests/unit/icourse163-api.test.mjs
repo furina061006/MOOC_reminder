@@ -434,6 +434,35 @@ test('an exam without part-level signals stays unknown instead of trusting statu
   assert.equal('examSubmitted' in items[0], false, 'unknown status must stay undefined for the manual label');
 });
 
+test('old/SPOC exam with usedTryCount is auto-detected', () => {
+  const deadline = new Date('2027-01-04T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [{
+      id: 1, name: '第1章',
+      exam: { id: 1234000008, name: '慕课期末考试', contentType: 6, deadline, usedTryCount: 1 }
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '8' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].type, 'exam');
+  assert.equal(items[0].checkedOff, true);
+  assert.equal(items[0].examSubmitted, true);
+});
+
+test('old exam without a reliable completion signal stays unknown', () => {
+  const deadline = new Date('2027-01-04T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [{
+      id: 1, name: '第1章',
+      exam: { id: 1234000009, name: '慕课期末考试', contentType: 6, deadline, usedTryCount: 0, score: 40 }
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '9' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].checkedOff, false);
+  assert.equal('examSubmitted' in items[0], false, 'score alone without totalScore is not a submission signal');
+});
+
 test('a non-exam node with examId:-1 is not promoted to an exam', () => {
   const deadline = new Date('2026-11-06T22:00:00').getTime();
   const dto = dtoWithUnits([

@@ -125,11 +125,25 @@ scriptSessionId=${scriptSessionId}
 ```
 
 - `testId` 是 **`node.test.id`**，不是作业节点 id（`homeworkId` = `node.id`）；互评查询必须用 `testId`。
-- `userId` 优先取 Cookie `NETEASE_WDA_UID`（形如 `<数字>#|#<时间戳>`）里 `#|#` 之前的数字；读不到时回退解析页面 HTML 的 `webUser.id`（兼容旧版 `window.webUser = {…}` 与新版 `business-runtime-globals` JSON）。
+- `userId` 解析顺序：内容脚本随 `COURSE_API_DATA` 上报的当前页面 userId（页面 `window.webUser.id` 通过 `data-mooc-userid` 传值，或 DOM 顶栏 `home.htm?userId=` / 内联 `webUser`）→ Cookie `NETEASE_WDA_UID`（形如 `<数字>#|#<时间戳>`，取 `#|#` 之前）→ SW 直连课程页 HTML（`window.webUser`、`business-runtime-globals` 的 `webUser`、`home.htm?userId=`、`userId` JSON）。新版学习页由 content script 直接给最可靠；拿不到时保持未知。
 - `batchId` 必带；缺失时服务端不返回正常回调。
 - 响应是文本：`//#DWR-INSERT\n//#DWR-REPLY\ndwr.engine._remoteHandleCallback('1','0',{…});`，字段 `stepSubmitted` / `stepTrained` / `stepEvaluated` / `stepSelfEvaluated`。
 - **只有 `stepEvaluated === true && stepSelfEvaluated === true` 才算互评+自评完成**；异常回调、缺字段、解析失败一律按「未知」处理，不抑制提醒。
 - 该接口按显式 `(testId, userId)` 查询，不依赖 Referer/UA；但 **DWR 校验 `Origin`**：扩展上下文默认发出的 `Origin: chrome-extension://…` 会被 403 拒绝，SW 必须显式设置 `Origin: https://www.icourse163.org`（与 `apiFetchRpcTermDto`/`apiFetchDwrTermDto` 一致）。`host_permissions` 已含 icourse163，因此 **SW 直接 `fetch`**（并发上限 4、超时 15 秒，复用 `withTimeout`），不需要经过内容脚本代理；userId 缺失时 SW 也直接抓取课程页 HTML。2026-12-27 已在真实 Edge 扩展环境实测：不带 Origin 返回 403，带 Origin 返回 200 及 `stepEvaluated:true, stepSelfEvaluated:true`。
+
+### 旧版 SPOC 考试状态: 页面 `.j-status`
+
+旧版 SPOC（大学物理（二）等）的「源课程内容」考试列表是服务端渲染的：
+
+```
+.u-quizHwListItem
+  .u-examInfoItem
+    .j-name.tname     → 子考试名（如「慕课期末考试」）
+    .j-examBtn        → 进入考试（提交后带 u-btn-disabled）
+    .j-status         → 答案已成功提交！请耐心等待成绩公布
+```
+
+主 DTO 的该考试节点可能 `usedTryCount: 0`、`totalScore: null`，只有总分（`score: 40`）不能当作已提交。页面状态是这类源课程考试的唯一明确来源；content script 读取后由 SW 的 `classifySpocExamStatus()` 分类并写入 `examSubmitted`（`examSubmittedSource: 'spoc-dom'`）。DOM 状态不覆盖 API/parts 已经给出的明确 `examSubmitted`。
 
 ### 端点可用性矩阵
 

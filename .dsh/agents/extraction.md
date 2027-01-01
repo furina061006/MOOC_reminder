@@ -26,8 +26,9 @@
 | 类型 | 条件 | 判定 |
 |---|---|---|
 | quiz (type:2) | `userScore > 0` | 完成 |
-| 旧版考试（无 parts 级信号） | `userScore > 0` | 完成（标签：手动确认） |
-| 旧版考试（无 parts 级信号） | `usedTryCount > 0` 且有成绩 | 完成 |
+| 旧版/SPOC 考试（无 parts 级信号） | `usedTryCount > 0`，或 `userScore > 0` 且 `totalScore` 已知 | 完成；写 `examSubmitted: true`，标签「自动检测」 |
+| 旧版 SPOC 考试（DTO 无 `usedTryCount`） | 页面 `.j-status` 明确「已成功提交」等 | 完成；`examSubmitted: true`、`examSubmittedSource: 'spoc-dom'`，标签「自动检测」 |
+| 旧版/SPOC 考试 | 只有总分/无明确信号，且页面也无明确状态 | 提交状态未知，保持「手动确认」 |
 | 显式考试（`taskType`/`nodeType`/`examId`）且有 `parts[]` | 每个子卷 `submitStatus >= 2`（缺失时看 `usedTryCount > 0`） | 所有子卷都明确已提交才完成；缺任一信号 → 未知，保持「手动确认」 |
 | homework 无互评 | `usedTryCount > 0` | 完成 |
 | homework 互评中 (窗口内) | `scorePubStatus:0` + `now < evaluateEnd` | **未完成**；DWR `stepEvaluated && stepSelfEvaluated` 为真 → 完成（自动） |
@@ -81,8 +82,26 @@ function apiDetectPhase(node) {
 - reconcile 保护（`preservePeerReviewCompletion`，UID 主分支与次级去重分支共用）：已有 `peerReviewDone: true` 的条目在后续查询没有结果（`undefined`）时沿用完成状态；明确返回 `false` 才允许翻回未完成。
 
 - **请求头**：SW 直接 fetch DWR 时必须显式设置 `Origin: https://www.icourse163.org`；扩展上下文默认的 `Origin: chrome-extension://…` 会被服务端以 403 拒绝（2026-12-27 真实 Edge 扩展环境验证）。
+- **userId 解析顺序**：内容脚本随 `COURSE_API_DATA` 上报的当前页面 userId（`xhr-hook-page.js` 写入的 `data-mooc-userid` / 顶栏个人中心链接 / 内联 `webUser`）→ Cookie `NETEASE_WDA_UID` → SW 直连课程页 HTML 的 `webUser.id`、`home.htm?userId=` 或 `userId` JSON。新版学习页由 content script 直接上报最可靠；SW 直连拿不到时仍保持未知，不会误标完成。
 
 **限制**：DWR 是平台页面内部接口，改版可能失效；失效时只是退回原来的「手动确认」行为，不会误标完成。
+
+### 旧版 SPOC 考试 DOM 状态
+
+旧版 SPOC（如大学物理（二）的「源课程内容」）把考试提交状态直接写在页面卡片上；主 DTO 的考试节点可能没有 `usedTryCount`，不能只靠 API：
+
+```
+.u-quizHwListItem
+  .u-examInfoItem
+    h4.j-name.tname        → 「慕课期末考试」
+    a.j-examBtn            → 进入考试 / u-btn-disabled
+    .j-status              → 「答案已成功提交！请耐心等待成绩公布」
+```
+
+- content script 只在 SPOC 页面读取这些卡片，发送 `PAGE_SPOC_EXAMS {courseId, termId, exams[]}`；`termId` 取 `data-mooc-real-termid`（源课程 term），不是路由 `?tid=`。
+- SW 用纯函数 `classifySpocExamStatus(statusText, buttonText, buttonDisabled)` 分类：明确「已成功提交/已提交/已完成/查看成绩」→ true；明确未提交/未开始 → false；只有禁用的「进入考试」等不足以判定 → null。
+- 只更新 `type: 'exam'` 且 courseId/title/termId 匹配的条目；写 `examSubmitted` + `examSubmittedSource: 'spoc-dom'`。已被 API/parts 明确写入过的 `examSubmitted` 不被 DOM 覆盖。
+- 页面加载后、批量 API 返回后各上报一次，并在加载 3 秒后重试一次（等待后台刷新创建条目）。DOM 明确完成后，后续旧 DTO 没有 `examSubmitted` 时由 `preserveExamCompletion` 保留。
 
 ### Popup 标签
 
@@ -91,7 +110,7 @@ function apiDetectPhase(node) {
 | 互评窗口内、状态未知（`peerReviewDone` 非 boolean） | `手动确认`(琥珀色) + `互评中`(黄色) |
 | 互评窗口内、DWR 已查得结果（`peerReviewDone` 为 boolean） | `自动检测`(绿色) + `互评中`(黄色)；`peerReviewDone === true` 时已完成并归入已完成列表 |
 | 考试：`examSubmitted` 为 boolean | `自动检测`(绿色) |
-| 考试：无 `examSubmitted`（旧版/SPOC/缺 parts 字段） | `手动确认`(琥珀色) |
+| 考试：无 `examSubmitted`（旧版/SPOC 页面也没有明确状态，或缺少 parts 字段） | `手动确认`(琥珀色) |
 | 其他所有自动判定 | `自动检测`(绿色) |
 
 ### contentType 优先级

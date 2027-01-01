@@ -2252,6 +2252,105 @@ test('DWR 明确返回互评未完成时允许从已完成回退为未完成', a
   assert.equal(item.status, 'unfinished');
 });
 
+test('COURSE_API_DATA 使用内容脚本上报的 userId 查询 DWR', async () => {
+  const course = seedPeerReviewCourse();
+  h.setCookieGetResponder(async () => null);
+  const dwrCalls = installDwrResponder(EVAL_DWR_DONE);
+
+  const res = await sendMessage(
+    {
+      type: 'COURSE_API_DATA',
+      course,
+      rawData: peerReviewPayload(),
+      userId: '1000000100'
+    },
+    { tab: { id: 84 } }
+  );
+
+  assert.equal(res.success, true);
+  assert.equal(dwrCalls.length, 1, 'valid page userId must skip the HTML fallback');
+  assert.match(dwrCalls[0].options.body, /c0-param1=NUMBER:1000000100/);
+  assert.equal(storedItems()[0].peerReviewDone, true);
+  assert.equal(storedItems()[0].checkedOff, true);
+});
+
+test('COURSE_API_DATA 在 Cookie 缺失时从个人中心链接解析 userId', async () => {
+  const course = seedPeerReviewCourse();
+  h.setCookieGetResponder(async () => null);
+  const dwrCalls = installDwrResponder(
+    EVAL_DWR_DONE,
+    '<a href="https://www.icourse163.org/home.htm?userId=1000000201#/home/course">个人中心</a>'
+  );
+
+  await sendMessage(
+    { type: 'COURSE_API_DATA', course, rawData: peerReviewPayload() },
+    { tab: { id: 85 } }
+  );
+
+  assert.equal(dwrCalls.length, 1);
+  assert.match(dwrCalls[0].options.body, /c0-param1=NUMBER:1000000201/);
+  assert.equal(storedItems()[0].checkedOff, true);
+});
+
+test('PAGE_SPOC_EXAMS marks a source-term SPOC exam submitted and survives DTO refresh', async () => {
+  const course = {
+    courseId: 'NEU-1486300165', termId: '1488061441',
+    courseName: '大学物理（二）', schoolName: '东北大学', courseType: 'spoc'
+  };
+  seedCourses([course]);
+  h.storageData.set('homework_items', []);
+  h.storageData.delete('dismissed_completed_uids');
+  h.setTabMessageResponder(null);
+  h.setCookieGetResponder(async () => null);
+
+  const deadline = new Date('2027-01-04T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [{
+      id: 1252506344, name: '期末考试', lessons: [],
+      exam: {
+        id: 1258596666, name: '慕课期末考试', contentType: 6, deadline,
+        score: 40, totalScore: null, scorePubStatus: 2, usedTryCount: 0,
+        examId: '1233325312'
+      }
+    }] } }
+  };
+
+  await sendMessage({ type: 'COURSE_API_DATA', course, rawData: payload }, { tab: { id: 86 } });
+  let exam = storedItems().find(i => i.type === 'exam');
+  assert.ok(exam);
+  assert.equal(exam.checkedOff, false, 'the DTO has no usedTryCount for this exam');
+  assert.equal('examSubmitted' in exam, false);
+
+  const res = await sendMessage({
+    type: 'PAGE_SPOC_EXAMS',
+    courseId: course.courseId,
+    termId: course.termId,
+    exams: [{
+      title: '慕课期末考试',
+      statusText: '答案已成功提交！请耐心等待成绩公布',
+      buttonText: '进入考试',
+      buttonDisabled: true
+    }]
+  }, { tab: { id: 86 } });
+  assert.equal(res.success, true);
+
+  exam = storedItems().find(i => i.type === 'exam');
+  assert.equal(exam.examSubmitted, true);
+  assert.equal(exam.checkedOff, true);
+  assert.equal(exam.autoDetectedCompleted, true);
+  assert.equal(exam.status, 'completed');
+  assert.equal(exam.completionReason, 'auto');
+
+  // A later API refresh still cannot see the submission (usedTryCount 0, no
+  // totalScore) but must not undo the DOM-confirmed completion.
+  await sendMessage({ type: 'COURSE_API_DATA', course, rawData: payload }, { tab: { id: 86 } });
+  exam = storedItems().find(i => i.type === 'exam');
+  assert.equal(exam.examSubmitted, true);
+  assert.equal(exam.checkedOff, true);
+  assert.equal(exam.status, 'completed');
+  assert.equal(exam.completionReason, 'auto');
+});
+
 test('次级去重分支同样保留已确认的互评完成状态', async () => {
   const course = seedPeerReviewCourse();
   h.storageData.set('homework_items', [{

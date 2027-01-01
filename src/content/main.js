@@ -57,6 +57,89 @@
   }
 
   /**
+   * 读当前登录用户 id，供 SW 的 DWR 互评查询使用。页面上下文里通常同时有
+   * window.webUser 和顶栏「个人中心」链接；content script 是隔离世界，不能
+   * 直接读 window，所以优先用 xhr-hook-page.js 写入的 data 属性，再退回 DOM。
+   */
+  function readPageUserId() {
+    try {
+      var attr = document.documentElement.getAttribute('data-mooc-userid');
+      if (/^\d{4,}$/.test(attr || '')) return attr;
+    } catch { /* ignore */ }
+    try {
+      var links = document.querySelectorAll('a[href*="userId="]');
+      for (var i = 0; i < links.length; i++) {
+        var href = links[i].getAttribute('href') || '';
+        var m = /[?&]userId=(\d{4,})/.exec(href);
+        if (m) return m[1];
+      }
+    } catch { /* ignore */ }
+    try {
+      for (var s = 0; s < document.scripts.length; s++) {
+        var text = document.scripts[s].textContent || '';
+        if (text.indexOf('webUser') === -1 && text.indexOf('userId') === -1) continue;
+        var hit = /webUser\s*=\s*\{[\s\S]{0,4000}?\bid\s*:\s*["'](\d{4,})["']/.exec(text)
+          || /["']webUser["']\s*:\s*\{[\s\S]{0,4000}?["']id["']\s*:\s*["'](\d{4,})["']/.exec(text)
+          || /["']userId["']\s*:\s*["']?(\d{4,})["']?/.exec(text);
+        if (hit) return hit[1];
+      }
+    } catch { /* ignore */ }
+    return '';
+  }
+
+  /**
+   * SPOC 旧版考试列表（源课程内容）把提交状态直接写在 .j-status 里。
+   * 读取原始文本并交给 SW 做纯函数分类，避免在 content script 里复制规则。
+   * 只读 .u-examInfoItem 卡片，避免把新版空考试卡或作业误当考试。
+   */
+  function readSpocExamStatuses() {
+    var exams = [];
+    var seen = {};
+    try {
+      var cards = document.querySelectorAll('.u-quizHwListItem');
+      for (var i = 0; i < cards.length; i++) {
+        var card = cards[i];
+        var info = card.querySelector('.u-examInfoItem');
+        if (!info) continue;
+        var titleEl = info.querySelector('.j-name.tname') || info.querySelector('.tname') || card.querySelector('.j-name');
+        var title = titleEl ? String(titleEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
+        if (!title) continue;
+        var statusEl = info.querySelector('.j-status') || card.querySelector('.j-status');
+        var btn = info.querySelector('.j-examBtn') || card.querySelector('.j-examBtn');
+        var statusText = statusEl ? String(statusEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
+        var buttonText = btn ? String(btn.textContent || '').replace(/\s+/g, ' ').trim() : '';
+        var buttonDisabled = !!(btn && (btn.classList.contains('u-btn-disabled') || btn.disabled === true || btn.getAttribute('aria-disabled') === 'true'));
+        var key = [title, statusText, buttonText, buttonDisabled].join('|');
+        if (seen[key]) continue;
+        seen[key] = true;
+        exams.push({ title: title, statusText: statusText, buttonText: buttonText, buttonDisabled: buttonDisabled });
+      }
+    } catch { /* ignore */ }
+    return exams;
+  }
+
+  async function reportSpocExamStatuses() {
+    var meta = parseCourseUrl(window.location.href);
+    if (!meta || !meta.isSpoc || !meta.courseId) return false;
+    var exams = readSpocExamStatuses();
+    if (!exams.length) return false;
+    var realTid = '';
+    try { realTid = document.documentElement.getAttribute('data-mooc-real-termid') || ''; } catch { /* ignore */ }
+    try {
+      await chrome.runtime.sendMessage({
+        type: 'PAGE_SPOC_EXAMS',
+        courseId: meta.courseId,
+        termId: realTid || '',
+        exams: exams
+      });
+      return true;
+    } catch (e) {
+      console.debug('[MOOC Reminder] SPOC exam status report failed:', e.message);
+      return false;
+    }
+  }
+
+  /**
    * Report THIS page's own course identity to the SW.
    *
    * course-discovery.js can only harvest `/learn/{id}?tid={tid}` anchors, and a
@@ -202,7 +285,8 @@
           courseType: 'mooc',
           pageUrl: window.location.href
         },
-        text: text
+        text: text,
+        userId: readPageUserId()
       });
     } catch (e) {
       console.debug('[MOOC Reminder] Embedded outline report failed:', e.message);
@@ -242,6 +326,9 @@
         batchApiFetch(msg.courses || []).then(results => {
           console.log('[MOOC Reminder] BATCH_API_FETCH done, results:', results.length);
           try { sendResponse(results || []); } catch {}
+          // The DOM statuses are authoritative for old SPOC exam cards. Report
+          // after the API batch has created/updated the items.
+          reportSpocExamStatuses().catch(function () { /* non-fatal */ });
           // A temporary proxy can outlive the Service Worker that initiated it.
           // This completion message lets a revived worker clean up the owned tab
           // after every COURSE_API_DATA delivery has finished.
@@ -262,7 +349,11 @@
         reportOwnCourseIdentity()
           // 每次被抓取询问时都顺带试一次：用户可能在扩展重载前就打开了页面，
           // 页面加载时的首次上报已经错过。
-          .then(function (reported) { return reportEmbeddedOutline().then(function () { return reported; }); })
+          .then(function (reported) {
+            return reportEmbeddedOutline()
+              .then(function () { return reportSpocExamStatuses(); })
+              .then(function () { return reported; });
+          })
           .then(function (reported) { try { sendResponse({ success: reported }); } catch { /* port closed */ } })
           .catch(function () { try { sendResponse({ success: false }); } catch { /* port closed */ } });
         return true;
@@ -309,6 +400,14 @@
 
     // ═══ 新版学习页：把内联的 React Flight 数据交给 SW ═══
     reportEmbeddedOutline().catch(function () { /* non-fatal */ });
+
+    // ═══ SPOC 旧版考试列表：提交状态只在 DOM 的 .j-status 里 ═══
+    reportSpocExamStatuses().catch(function () { /* non-fatal */ });
+    // PAGE_OPENED can trigger a background refresh that creates the exam item
+    // just after this page loaded; retry once after it has landed.
+    setTimeout(function () {
+      reportSpocExamStatuses().catch(function () { /* non-fatal */ });
+    }, 3000);
 
     // ═══ 检查 xhr-hook.js 拦截到的页面 API 响应 ═══
     checkPageHookData();
@@ -366,7 +465,8 @@
                   var swResp = await chrome.runtime.sendMessage({
                     type: 'COURSE_API_DATA',
                     course: { courseId: pageMeta.courseId, termId: sendTid, courseName: '', schoolName: '', courseType: pageMeta.isSpoc ? 'spoc' : 'mooc', pageUrl: window.location.href },
-                    rawData: entry.resp
+                    rawData: entry.resp,
+                    userId: readPageUserId()
                   });
                   console.log('[MOOC Reminder] Page-hook COURSE_API_DATA response:', JSON.stringify(swResp));
                   processed = true;
@@ -548,7 +648,8 @@
         var swResp = await chrome.runtime.sendMessage({
           type: 'COURSE_API_DATA',
           course: results[j].course,
-          rawData: results[j].rawData
+          rawData: results[j].rawData,
+          userId: readPageUserId()
         });
         console.log('[MOOC Reminder] COURSE_API_DATA response for', results[j].course.courseId, ':', JSON.stringify(swResp));
       } catch { console.debug('[MOOC Reminder] COURSE_API_DATA send failed for', results[j].course.courseId); }

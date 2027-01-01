@@ -43,6 +43,16 @@ test('parseUserIdFromHtml 兼容新版 business-runtime-globals JSON', () => {
   assert.equal(parseUserIdFromHtml(html), '1000000001');
 });
 
+test('parseUserIdFromHtml 兼容新学习页只有个人中心链接', () => {
+  const html =
+    '<a href="https://www.icourse163.org/home.htm?userId=1000000001#/home/course">个人中心</a>';
+  assert.equal(parseUserIdFromHtml(html), '1000000001');
+});
+
+test('parseUserIdFromHtml 兼容只有 userId JSON 的新页面', () => {
+  assert.equal(parseUserIdFromHtml('<script>{"userId":"1000000001"}</script>'), '1000000001');
+});
+
 test('parseUserIdFromHtml 无 webUser 或无 id 时返回空串', () => {
   assert.equal(parseUserIdFromHtml('<html>普通页面</html>'), '');
   assert.equal(parseUserIdFromHtml('window.webUser = { nickName:"测试" };'), '');

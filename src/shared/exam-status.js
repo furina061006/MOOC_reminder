@@ -39,3 +39,38 @@ export function resolveExamSubmission(exam) {
   }
   return allSubmitted;
 }
+
+/**
+ * Classify the old SPOC exam card's status text / button into submitted state.
+ * The SPOC exam list is server-rendered and exposes the only reliable status for
+ * source-term exams whose DTO has no usedTryCount (e.g. 大学物理（二）):
+ *
+ *   <a class="...j-examBtn u-btn-disabled">进入考试</a>
+ *   <div class="j-status">答案已成功提交！请耐心等待成绩公布</div>
+ *
+ * Returns true/false when the DOM says so, null when there is no explicit
+ * evidence (unknown must not be treated as completed).
+ */
+export function classifySpocExamStatus(statusText, buttonText, buttonDisabled) {
+  const status = String(statusText || '').trim();
+  const button = String(buttonText || '').trim();
+
+  if (/已成功提交|已提交|已完成|已批阅|已通过|已互评|查看成绩|查看分数|成绩已公布/.test(status)) {
+    return true;
+  }
+  if (/未提交|尚未提交|未参加|未完成|待提交|未开始|未开放|未作答|待完成/.test(status)) {
+    return false;
+  }
+  if (/已成功提交|已提交|已完成|查看成绩|查看分数|成绩已公布/.test(button)) {
+    return true;
+  }
+  if (/未提交|尚未提交|未开始|未开放/.test(button)) {
+    return false;
+  }
+  // An enabled 进入考试/继续考试 means the paper can still be opened; a
+  // disabled one alone is not enough to call it submitted.
+  if (!buttonDisabled && /进入考试|继续考试/.test(button)) {
+    return false;
+  }
+  return null;
+}

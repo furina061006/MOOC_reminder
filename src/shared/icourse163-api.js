@@ -367,10 +367,14 @@ export function extractHomeworkFromTermDto(input, course) {
         const inPeerReview = phase === 'peerreview';
         // 新版普通课程考试：平台自己的卡片判定优先看每个子卷的
         // submitStatus / usedTryCount（不认顶层 status，见 exam-status.js）。
-        const examSubmitted = isExamNode ? resolveExamSubmission(node) : null;
+        let examSubmitted = isExamNode ? resolveExamSubmission(node) : null;
         const legacyDone = (score != null && totalScore != null && score > 0)
           || (submitted && !inPeerReview)
           || hasCompletedText(node, 0);
+        // Old/SPOC exams without parts[] may still expose a reliable legacy
+        // completion signal (usedTryCount/score/text). Only ever promote true;
+        // false/unknown stays unset so DOM evidence can fill it in.
+        if (isExamNode && examSubmitted == null && legacyDone) examSubmitted = true;
         const done = examSubmitted != null ? examSubmitted : legacyDone;
         const testId = nt2.id != null ? String(nt2.id) : (node.testId != null ? String(node.testId) : '');
         const enableEvaluation = node.enableEvaluation != null ? node.enableEvaluation : nt2.enableEvaluation;

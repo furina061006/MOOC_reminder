@@ -65,7 +65,7 @@ import {
   resolveDownloadTarget
 } from '../shared/update-check.js';
 import { extractLearnOutlines, hasUsableExam } from '../shared/next-flight.js';
-import { resolveExamSubmission } from '../shared/exam-status.js';
+import { resolveExamSubmission, classifySpocExamStatus } from '../shared/exam-status.js';
 import {
   NETEASE_UID_COOKIE,
   EVALUATE_DWR_URL,
@@ -460,10 +460,18 @@ async function fetchEvaluateStatus(testId, userId) {
   }
 }
 
-async function queryPeerReviewStatuses(candidates, course) {
+function normalizeUserIdHint(value) {
+  const text = String(value || '').trim();
+  return /^\d{4,}$/.test(text) ? text : '';
+}
+
+async function queryPeerReviewStatuses(candidates, course, userIdHint) {
   if (!candidates.length) return {};
-  const userId = await resolveEvaluateUserId(course);
-  if (!userId) return {};
+  const userId = normalizeUserIdHint(userIdHint) || await resolveEvaluateUserId(course);
+  if (!userId) {
+    console.warn('[MOOC Reminder] 互评状态查询跳过：无法解析 userId');
+    return {};
+  }
 
   const statusByTestId = {};
   let cursor = 0;
@@ -480,11 +488,11 @@ async function queryPeerReviewStatuses(candidates, course) {
 }
 
 // 所有“提取 → 合并”入口共用：页面抓取（COURSE_API_DATA）与后台刷新（apiRefreshCourse）。
-async function enrichAndReconcile(course, items) {
+async function enrichAndReconcile(course, items, userIdHint) {
   const candidates = pickPeerReviewItems(items);
   if (candidates.length > 0) {
     try {
-      const statusMap = await queryPeerReviewStatuses(candidates, course);
+      const statusMap = await queryPeerReviewStatuses(candidates, course, userIdHint);
       const stats = applyPeerReviewStatuses(items, statusMap);
       if (stats.queried === candidates.length) {
         console.log(`[MOOC Reminder] 互评状态查询：${candidates.length} 份待查，互评+自评已完成 ${stats.completed} 份`);
@@ -512,7 +520,7 @@ const MESSAGE_HANDLERS = {
         console.log('[MOOC Reminder] COURSE_API_DATA: 0 items extracted for', course.courseId, '(courseName:', course.courseName || '?', 'rawData len:', (msg.rawData||'').length, ')');
         return { success: true, itemCount: 0 };
       }
-      const result = await enrichAndReconcile(course, items);
+      const result = await enrichAndReconcile(course, items, msg.userId);
       await updateBadgeFromStorage();
       await chrome.storage.local.set({ [KEYS.LAST_SYNC]: new Date().toISOString() });
       console.log(`[MOOC Reminder] Course API data: ${items.length} items from ${course.courseId} (${course.courseName || ''})`);
@@ -582,8 +590,64 @@ const MESSAGE_HANDLERS = {
         }
       }
     });
-    const result = await MESSAGE_HANDLERS.COURSE_API_DATA({ course: msg.course, rawData });
+    const result = await MESSAGE_HANDLERS.COURSE_API_DATA({ course: msg.course, rawData, userId: msg.userId });
     return { ...result, found: true };
+  },
+
+  // Old SPOC exam list: .j-status is the only reliable submission signal for
+  // source-term exams whose DTO lacks usedTryCount (e.g. 大学物理（二）).
+  // Only apply to matching exam rows; unknown/empty status is ignored.
+  async PAGE_SPOC_EXAMS(msg) {
+    const courseId = String(msg.courseId || '');
+    const exams = Array.isArray(msg.exams) ? msg.exams : [];
+    if (!courseId || exams.length === 0) return { success: false, error: 'Invalid payload' };
+    const autoDetect = normalizeSettings(await getUserSettings()).autoDetectEnabled;
+    const termId = msg.termId != null ? String(msg.termId) : '';
+    let updated = 0;
+    await mutateHomeworkItems(items => {
+      for (const exam of exams) {
+        if (!exam) continue;
+        const wantedTitle = normalizeIdentityText(exam.title);
+        if (!wantedTitle) continue;
+        const status = classifySpocExamStatus(exam.statusText, exam.buttonText, exam.buttonDisabled);
+        if (status == null) continue;
+        for (const item of items) {
+          if (!item || item.type !== 'exam') continue;
+          if (String(item.courseId) !== courseId) continue;
+          if (termId && item.termId && String(item.termId) !== termId) continue;
+          if (normalizeIdentityText(item.title) !== wantedTitle) continue;
+          // New-format exam parts / API are authoritative; never overwrite their
+          // explicit boolean with a DOM read. DOM may update only its own value.
+          if (item.examSubmitted != null && item.examSubmittedSource !== 'spoc-dom') continue;
+          item.examSubmitted = status;
+          item.examSubmittedSource = 'spoc-dom';
+          item.lastUpdated = new Date().toISOString();
+          if (status) {
+            if (!item.manuallyCheckedOff) {
+              if (autoDetect) {
+                item.checkedOff = true;
+                item.autoDetectedCompleted = true;
+                item.status = 'completed';
+                item.completionReason = 'auto';
+              } else {
+                item.checkedOff = false;
+                item.autoDetectedCompleted = false;
+                item.status = 'unfinished';
+                item.completionReason = null;
+              }
+            }
+          } else if (!item.manuallyCheckedOff && !item.apiCompleted) {
+            item.checkedOff = false;
+            item.autoDetectedCompleted = false;
+            item.status = 'unfinished';
+            item.completionReason = null;
+          }
+          updated++;
+        }
+      }
+    });
+    if (updated > 0) await updateBadgeFromStorage();
+    return { success: true, updated };
   },
 
   // Content script (main.js) persists SPOC real termId so background refreshes
@@ -2536,6 +2600,10 @@ function apiExtractHomework(input, course) {
         var legacyDone = (score != null && totalScore != null && score > 0)
                 || (submitted && !inPeerReview)
                 || apiHasCompletedText(node, 0);
+        // Old/SPOC exams without parts[] may still expose a reliable legacy
+        // completion signal (usedTryCount/score/text). Only ever promote true;
+        // false/unknown stays unset so DOM evidence can fill it in.
+        if (isExamNode && examSubmitted == null && legacyDone) examSubmitted = true;
         var done = examSubmitted != null ? examSubmitted : legacyDone;
         var testId = nt2.id != null ? String(nt2.id) : (node.testId != null ? String(node.testId) : '');
         var enableEvaluation = node.enableEvaluation != null ? node.enableEvaluation : nt2.enableEvaluation;

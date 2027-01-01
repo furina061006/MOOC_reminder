@@ -13,6 +13,17 @@
   captureRealTermId();
   document.addEventListener('DOMContentLoaded', captureRealTermId);
 
+  function captureUserId() {
+    try {
+      var id = window.webUser && window.webUser.id;
+      if (id) document.documentElement.setAttribute('data-mooc-userid', String(id));
+    } catch {}
+  }
+
+  captureUserId();
+  document.addEventListener('DOMContentLoaded', captureUserId);
+  window.addEventListener('load', captureUserId);
+
   var TARGET_PATTERNS = [
     'getLastLearnedMocTermDto.rpc',
     'getMocTermDto.rpc',

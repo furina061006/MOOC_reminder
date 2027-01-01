@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { resolveExamSubmission } from '../../src/shared/exam-status.js';
+import { resolveExamSubmission, classifySpocExamStatus } from '../../src/shared/exam-status.js';
 
 test('a top-level submitted status does not override an unsubmitted part', () => {
   // Real /exams page snapshot (2027-01-01): top-level status was "submitted"
@@ -45,4 +45,27 @@ test('missing part-level signals stay unknown', () => {
   assert.equal(resolveExamSubmission({ status: 'submitted' }), null);
   assert.equal(resolveExamSubmission({ parts: [] }), null);
   assert.equal(resolveExamSubmission(null), null);
+});
+
+test('SPOC exam DOM status recognizes a submitted paper', () => {
+  // Real 大学物理（二）SPOC exam card: button is disabled and .j-status says
+  // 答案已成功提交！请耐心等待成绩公布. The DTO has no usedTryCount for it.
+  assert.equal(classifySpocExamStatus(
+    '答案已成功提交！请耐心等待成绩公布',
+    '进入考试',
+    true
+  ), true);
+  assert.equal(classifySpocExamStatus('成绩已公布', '查看成绩', false), true);
+});
+
+test('SPOC exam DOM status recognizes an explicit unsubmitted state', () => {
+  assert.equal(classifySpocExamStatus('尚未提交', '进入考试', false), false);
+  assert.equal(classifySpocExamStatus('', '进入考试', false), false);
+  assert.equal(classifySpocExamStatus('未开始', '进入考试', true), false);
+});
+
+test('SPOC exam DOM status stays unknown without explicit evidence', () => {
+  assert.equal(classifySpocExamStatus('', '进入考试', true), null);
+  assert.equal(classifySpocExamStatus('', '', true), null);
+  assert.equal(classifySpocExamStatus('请耐心等待成绩公布', '进入考试', true), null);
 });
