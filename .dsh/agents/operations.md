@@ -7,6 +7,7 @@
 - `tests/unit/*.test.mjs` — shared 纯函数（settings/reminder/item-url/items-mutex/calendar/date-utils/homework-model/icourse163-api/peer-review/update-check/manifest）
 - `tests/unit/service-worker.integration.test.mjs` — **stub chrome.* 后 import 真实 SW 模块**，驱动真实 alarm/消息/通知点击路径（通知去重、snooze 重弹、PAGE_OPENED 单标签页分发、digest 重试、更新检查与去重等）。**该文件的 `globalThis.fetch` 默认抛错**（模拟离线），因为 SW 每个 badge-refresh tick 都会查更新 —— 测试绝不能真的联网
 - `npm run validate` = eslint + 全部 node --test
+- CI 运行器是 UTC；涉及日期/截止时间的断言要比较 epoch（如 `new Date(x).getTime()`），不要断言 `+08:00` 这类本地偏移字符串。2027-01-01 首次 1.3.0 Release 校验曾因此失败。
 
 ---
 

@@ -44,6 +44,8 @@ npm run package       # 可选：本地打一个「解压即可加载」的 zip�
 
 需要真实验收浏览器行为时，按 [`tests/TEST-CHECKLIST.md`](tests/TEST-CHECKLIST.md) 走一遍。
 
+> CI 在 UTC 时区运行；写日期/截止时间断言时请比较时间戳（如 `new Date(x).getTime()`），不要断言 `+08:00` 这类运行器本地偏移字符串。
+
 `.dsh/logs/README.md` 是**生成物**（索引的主题就是各日志的首行 `# 标题`），别手改：
 `npm run validate` 会断言它和生成结果一致，漏跑 `logs:index` 会被 CI 打回。
 
