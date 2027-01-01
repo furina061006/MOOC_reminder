@@ -141,6 +141,12 @@ CSS module 哈希类，代码另有「数字考试 id + 有效提交次数」兜
 `PAGE_SPOC_EXAMS: N card(s) … from <pageUrl> | classified / updated` 日志。若 Console 完全没有这行，
 说明上报的 content script 没在 SPOC 考试页上运行，而不是新卡片没解析出来。
 
+**2027-01-01 真实日志的坑**：用户打开大学物理（二）的「测验与作业」页
+（URL 结尾 `#/learn/testlist`，28 张作业/测验卡）后，日志仍是 `classified: 0`。真正的
+「考试」菜单是 `#/learn/examlist`（页面左侧菜单「考试」）。从「测验与作业」切到「考试」
+只改 hash；新版 content script 会在 `hashchange` 后 800ms/2500ms 补报，所以先看日志里的
+`from` 是否已变成 examlist。不要用 testlist 页的 28 张卡判断考试检测失败。
+
 **新版考试卡默认折叠**（模拟电子「期中考试」就是这样）：折叠时 React 根本不渲染
 「有效提交次数」那一行，DOM 里只有标题和阶段。2027-01-01 修复后 content script 会先点标题展开、
 等详情出现（最多 2 秒）再读取，然后恢复折叠；证据按卡片 id 缓存在页面内存里。因此

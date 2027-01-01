@@ -658,6 +658,18 @@
       chrome.runtime.sendMessage({ type: 'PAGE_OPENED' }).catch(function() {});
     } catch (e) { console.debug('[MOOC Reminder] PAGE_OPENED send failed:', e.message); }
 
+    // SPA 菜单切换（测验与作业 ↔ 考试）只改 hash，不会重新加载页面，init()
+    // 的首次上报已经错过。等新路由渲染后补报两次；in-flight 保护和卡片缓存
+    // 让重复触发不会反复展开同一张卡。
+    window.addEventListener('hashchange', function () {
+      [800, 2500].forEach(function (ms) {
+        setTimeout(function () {
+          reportEmbeddedOutline().catch(function () { /* non-fatal */ });
+          reportSpocExamStatuses().catch(function () { /* non-fatal */ });
+        }, ms);
+      });
+    });
+
     console.log('[MOOC Reminder] Content script initialized');
   }
 
