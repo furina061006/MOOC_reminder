@@ -1,163 +1,66 @@
-# MOOC Reminder — 测试清单
+# MOOC Reminder — 手动验收清单
 
-## Phase 5: 测试与选择器校准
+自动测试 `npm run validate`（eslint + node:test）覆盖纯函数与 SW 集成链路；本清单只列浏览器里才能确认的行为。
 
----
+> `tests/mock-icourse163.html` 和 `tests/debug-helper.js` 是旧的 DOM 调试辅助。当前抓取主要依赖平台 API 与页面内联数据和页面钩子，不要用它们作为「抓取是否成功」的唯一判据。
 
 ## 准备工作
 
-- [ ] 确认 Chrome/Edge 浏览器已安装
-- [ ] 打开 `chrome://extensions/`
-- [ ] 启用「开发者模式」
-- [ ] 点击「加载已解压的扩展」
-- [ ] 选择 `MOOC_reminder/` 目录
-- [ ] 确认扩展已出现在扩展列表中，无加载错误
+- [ ] Node 22+，执行过 `npm ci`
+- [ ] Chrome / Edge 打开 `chrome://extensions/`
+- [ ] 开启「开发者模式」→「加载已解压的扩展」→ 选择仓库根目录
+- [ ] **改了代码后重载扩展，并刷新已打开的 icourse163 页面**
+- [ ] 准备一门旧版 SPOC、一门新版 SPOC（如模拟电子技术基础）和一门普通课程；没有对应课程时记录实际测试范围
 
----
+## 1. 加载与 Service Worker
 
-## 第一步：扩展加载验证
+- [ ] 扩展卡片无红色错误提示，点击「Service Worker」能打开 Console
+- [ ] 重载扩展后 Console 出现 `[MOOC Reminder] Extension installed/updated` 与 `[MOOC Reminder] Alarms configured`
+- [ ] popup 能打开，无红色报错
+- [ ] 关闭并重新打开 popup 后数据仍在
 
-### 1.1 基础检查
-- [ ] `chrome://extensions/` 中扩展卡片无红色错误提示
-- [ ] 扩展图标显示在浏览器工具栏
-- [ ] 点击图标能打开 popup 窗口
-- [ ] Service Worker 状态显示为 "Service Worker" (不是 "Inactive")
+## 2. 抓取与刷新
 
-### 1.2 Console 检查
-- [ ] 点击 "Service Worker" 链接打开 SW DevTools
-- [ ] 控制台出现 `[MOOC Reminder] Extension installed/updated: install` 日志
-- [ ] 控制台出现 `[MOOC Reminder] Alarms configured` 日志
-- [ ] 无红色报错
+- [ ] 登录并打开任意课程页后，SW Console 出现抓取流程日志：
+  `Open icourse163 pages`、`Periodic scrape started`、`Course API data: N items`；0 条时出现 `COURSE_API_DATA: 0 items extracted`
+- [ ] 没有可用学习页时，手动刷新会短暂打开一个非激活临时代理页（`Created temporary proxy tab`），完成后关闭（`Periodic scrape complete`）
+- [ ] 只看到「测验与作业」临时页是正常现象；考试状态也应由这一轮 API 刷新更新，不需要手动打开考试页
+- [ ] 徽章数字等于当前未完成条目数，颜色按「过期 / 48 小时内 / 正常」变化
+- [ ] 打开「我的课程」页可重新发现课程；清空数据后再刷新能恢复
+- [ ] 清除数据后已打开的课程页会重新上报，不需要手动刷新页面
+- [ ] 在 30 分钟节流窗口内重新打开课程页可能不触发新的同步（符合预期）；popup 刷新按钮应能立即取数
 
----
+## 3. Popup 与手动操作
 
-## 第二步：模拟页面测试
+- [ ] 四个筛选（未完成 / 已过期 / 已完成 / 全部）与课程分组正常
+- [ ] 点击条目跳到正确栏目：测验/作业到 `/assessments` 或 `/learn/testlist`，考试到 `/exams` 或 `/learn/examlist`
+- [ ] 手动勾选立即生效，徽章更新，关闭再打开仍保留
+- [ ] 「清理已完成」只移除已完成条目；重置数据会清空列表
+- [ ] 稍后提醒、课程静音、手动添加、日历导出可用
+- [ ] 设置页各项设置能保存；重新加载扩展后仍保留
 
-### 2.1 加载模拟页面
-- [ ] 在浏览器中打开 `tests/mock-icourse163.html`
-- [ ] 注意：file:// 协议下 Content Script 不会注入
-- [ ] 使用 `python3 -m http.server 8080` 启动本地服务器
-- [ ] 访问 `http://localhost:8080/tests/mock-icourse163.html`
+## 4. 考试与互评自动检测（2027-01）
 
-### 2.2 验证 Content Script（模拟页无法触发自动注入，需手动测试）
-- [ ] 在模拟页面的 DevTools Console 中粘贴并运行 `tests/debug-helper.js`
-- [ ] 确认输出中 Test 1-5 都有结果
-- [ ] Test 3 (DOM Structure) 中 Homework Items 应有匹配
-- [ ] Test 5 中应找到 2-3 个完成状态元素
-- [ ] Test 6 尝试发送 SCRAPE_NOW 消息（如 SW 运行中会收到）
+- [ ] 新版普通课程：考试显示「自动检测」；只有所有子卷明确已提交才自动完成。读不到子卷状态时保持「手动确认」
+- [ ] 旧版 SPOC 期末考试（如大学物理「慕课期末考试」）：不再需要先打开考试页，刷新后应自动检测
+- [ ] 新版 SPOC 考试卡（如模拟电子「期中考试」）：刷新后显示「自动检测」；如未提交则显示「手动确认」
+- [ ] 重新导入 / 清空课程数据后点刷新：旧版期末与新版期中考试都应自动恢复；Console 中应有 `PAGE_SPOC_EXAMS` 或 `Course API data` 相关日志
+- [ ] 在 SPOC 考试页切换「测验与作业」→「考试」只改 hash，不刷新页面，状态也能补报（约 0.8 秒 / 2.5 秒两次）
+- [ ] 互评中的作业：互评与自评都完成时自动完成；查询失败时显示「手动确认」，Console 中有 `互评状态查询` 日志
+- [ ] 同一门考试的两条重复记录在下一次同步后合并为一条，不产生重复提醒
 
----
+## 5. SPA 与边界情况
 
-## 第三步：真实页面测试
-
-### 3.1 登录并打开课程
-- [ ] 登录 [icourse163.org](https://www.icourse163.org/)
-- [ ] 打开任意已选课程页面
-- [ ] URL 格式应为 `https://www.icourse163.org/learn/{school}-{courseId}?tid={tid}#/learn/content`
-
-### 3.2 验证 Content Script 自动运行
-- [ ] F12 打开 DevTools → Console
-- [ ] 查找 `[MOOC Reminder]` 相关日志
-- [ ] 应出现 `[MOOC Reminder] Content script initialized`
-- [ ] 应出现 `[MOOC Reminder] Scraped X items from {课程名}`
-
-### 3.3 验证徽章更新
-- [ ] 查看扩展图标右上角的数字
-- [ ] 数字应等于未完成作业数
-- [ ] 如有过期作业，徽章背景应为红色
-- [ ] 如有48h内截止，徽章背景应为橙色
-
-### 3.4 验证 Popup
-- [ ] 点击扩展图标
-- [ ] Popup 应显示课程分组的作业列表
-- [ ] 每项作业应有：标题、类型标签、截止日期
-- [ ] 过期作业应有红色左边框
-- [ ] 即将截止应有橙色左边框
-- [ ] 底部应显示总计数量和同步时间
-
-### 3.5 验证手动勾选
-- [ ] 在 Popup 中勾选一项作业的 checkbox
-- [ ] 该项应立即变灰并显示「手动标记」标签
-- [ ] 徽章数字应减 1
-- [ ] 关闭 Popup 再打开，勾选状态应保留
-
-### 3.6 验证刷新
-- [ ] 点击 Popup 中的刷新按钮 🔄
-- [ ] 按钮应有旋转动画
-- [ ] 数据刷新后列表更新
-
-### 3.7 验证清理
-- [ ] 点击「清理已完成」按钮
-- [ ] 已勾选的作业应从存储中移除
-- [ ] 徽章数字不变（仅移除已标记完成的）
-
----
-
-## 第四步：SPA 导航测试
-
-### 4.1 Hash 路由切换
-- [ ] 在课程页面中，点击左侧导航切换不同章节
-- [ ] URL hash 应变化但页面不刷新
-- [ ] 切换回 `#/learn/content` 后，Content Script 应重新爬取
-- [ ] Console 中应有新的 scrape 日志
-
-### 4.2 跨页面操作
-- [ ] 从一个课程页面切换到另一个课程页面
-- [ ] 两个课程的作业都出现在 Popup 中
-
----
-
-## 第五步：选择器校准
-
-### 5.1 使用 Debug Helper
-- [ ] 在真实 icourse163.org 页面的 Console 中运行 `tests/debug-helper.js`
-- [ ] 检查 Test 3 的各项选择器匹配情况
-- [ ] 记录所有 ❌ 的选择器
-
-
----
-
-## 第六步：边界情况测试
-
-### 6.1 无打开页面
-- [ ] 关闭所有 icourse163 标签页
-- [ ] 等待 5 分钟（badge-refresh alarm 触发）
-- [ ] Popup 应显示空状态 🎉
-
-### 6.2 未登录
-- [ ] 在未登录状态打开 icourse163.org
-- [ ] Content Script 应检测到登录墙并跳过爬取
-- [ ] Console 应有 `Login wall detected, skipping scrape` 日志
-
-### 6.3 空课程
-- [ ] 打开一个没有作业的课程（如果存在）
-- [ ] 不应有错误，Popup 中该课程无作业项
-
-### 6.4 全部完成
-- [ ] 手动勾选所有作业
-- [ ] 徽章应消失（无数字）
-- [ ] Popup 应显示空状态 🎉
-
-### 6.5 SPOC 课程
-- [ ] 如有 SPOC 课程 (`/spoc/learn/...`)，打开并验证
-- [ ] 爬取应正常工作
-
----
-
-## 第七步：回归验证
-
-- [ ] 扩展加载无错误
-- [ ] Service Worker 正常运行
-- [ ] 徽章正确更新
-- [ ] Popup 正确显示
-- [ ] 手动勾选持久化
-- [ ] 数据在浏览器重启后保留
-
----
+- [ ] 从「测验与作业」切到「考试」时，已打开的页面应补报考试卡片状态；不要求 F5
+- [ ] 打开一个没有作业的课程，不报错，popup 中该课程不出现作业条目
+- [ ] 全部完成时徽章不显示数字，popup 显示完成/空状态
+- [ ] 没有打开任何课程标签页时，刷新不静默失败；设置页「错误报告」或 popup 中能看到原因
+- [ ] 登录失效 / 临时代理页无法加载时，超时后只关闭扩展自己打开的标签页
+- [ ] 长时间留在后台被冻结的页面不阻塞其他页面；其他已应答页面仍可完成抓取
 
 ## 问题报告模板
 
-```
+```text
 ### 问题描述
 [简短描述]
 
@@ -173,22 +76,10 @@
 [实际发生了什么]
 
 ### Console 日志
-[粘贴相关日志]
+[粘贴 SW Console 中以 `[MOOC Reminder]` 开头的相关行]
 
 ### 页面信息
 - URL:
 - 是否 SPOC:
-- 选择器匹配情况 (debug-helper Test 3 结果):
+- 浏览器 / 插件版本:
 ```
-
----
-
-## 测试完成标准
-
-- [ ] 扩展在 Chrome 中无任何加载错误
-- [ ] 在真实 icourse163.org 页面成功爬取作业数据
-- [ ] 徽章显示正确数量和颜色
-- [ ] Popup 显示正确列表，支持手动勾选
-- [ ] 所有选择器均已校准，无 ❌ 项
-- [ ] SPA 导航后数据正确更新
-- [ ] 边界情况（无页面、未登录、全部完成）处理正常

@@ -6,7 +6,8 @@ import {
   coerceJson,
   msToLocalIso,
   buildTermDtoRequest,
-  extractHomeworkFromTermDto
+  extractHomeworkFromTermDto,
+  mergeNewExamListIntoTermDto
 } from '../../src/shared/icourse163-api.js';
 
 test('parseLearnHref extracts canonical identity from a learn link', () => {
@@ -372,6 +373,181 @@ test('an exam submitted through a part is marked completed', () => {
   assert.equal(items.length, 1);
   assert.equal(items[0].checkedOff, true, 'a used exam attempt counts as submitted');
   assert.equal(items[0].score, 88);
+});
+
+test('part submitStatus marks the exam completed without usedTryCount or a score', () => {
+  const deadline = new Date('2027-01-07T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [], exams: [{
+      id: 1234000004, name: '期末考试', taskType: 'exam', deadline, totalScore: 100,
+      parts: [{ id: 1, name: '客观题', deadline, submitStatus: 2, usedTryCount: 0, score: null }]
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '4' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].checkedOff, true, 'submitStatus >= 2 means the part was submitted');
+  assert.equal(items[0].examSubmitted, true);
+});
+
+test('a top-level status submitted with unsubmitted parts is not completion', () => {
+  const deadline = new Date('2027-01-07T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [], exams: [{
+      id: 1234000005, name: '期末考试', taskType: 'exam', deadline, totalScore: 100,
+      status: 'submitted',
+      parts: [{ id: 1, name: '客观题', deadline, submitStatus: 0, usedTryCount: 0, score: null }]
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '5' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].checkedOff, false, 'top-level status must not hide an unsubmitted sub-paper');
+  assert.equal(items[0].examSubmitted, false);
+});
+
+test('an exam with one unsubmitted part is still unfinished', () => {
+  const deadline = new Date('2027-01-07T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [], exams: [{
+      id: 1234000006, name: '期末考试', taskType: 'exam', deadline, totalScore: 100,
+      parts: [
+        { id: 1, name: '客观题', deadline, submitStatus: 2 },
+        { id: 2, name: '主观题', deadline, submitStatus: 0 }
+      ]
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '6' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].checkedOff, false);
+  assert.equal(items[0].examSubmitted, false);
+});
+
+test('an exam without part-level signals stays unknown instead of trusting status', () => {
+  const deadline = new Date('2027-01-07T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [], exams: [{
+      id: 1234000007, name: '期末考试', taskType: 'exam', deadline, totalScore: 100,
+      status: 'submitted', parts: [{ id: 1, name: '客观题', deadline }]
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '7' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].checkedOff, false);
+  assert.equal('examSubmitted' in items[0], false, 'unknown status must stay undefined for the manual label');
+});
+
+test('old/SPOC exam with usedTryCount is auto-detected', () => {
+  const deadline = new Date('2027-01-04T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [{
+      id: 1, name: '第1章',
+      exam: { id: 1234000008, name: '慕课期末考试', contentType: 6, deadline, usedTryCount: 1 }
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '8' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].type, 'exam');
+  assert.equal(items[0].checkedOff, true);
+  assert.equal(items[0].examSubmitted, true);
+});
+
+test('old exam without a reliable completion signal stays unknown', () => {
+  const deadline = new Date('2027-01-04T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [{
+      id: 1, name: '第1章',
+      exam: { id: 1234000009, name: '慕课期末考试', contentType: 6, deadline, usedTryCount: 0, score: 40 }
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '9' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].checkedOff, false);
+  assert.equal('examSubmitted' in items[0], false, 'score alone without totalScore is not a submission signal');
+});
+
+test('old/SPOC exam with userSubmitStatus is auto-detected', () => {
+  const deadline = new Date('2027-01-04T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [{
+      id: 1, name: '第1章',
+      exam: {
+        id: 1234000010, name: '慕课期末考试', contentType: 6, deadline,
+        objTotalScore: 40, score: 40, userSubmitStatus: 2, userEffectStatus: 10
+      }
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '10' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].type, 'exam');
+  assert.equal(items[0].checkedOff, true);
+  assert.equal(items[0].examSubmitted, true);
+});
+
+test('old/SPOC outer exam expands objectTest/subjectTest submission state', () => {
+  const deadline = new Date('2027-01-04T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [{
+      id: 1, name: '第1章',
+      exam: {
+        id: 1234000011, name: '期末考试', contentType: 6, deadline, totalScore: 40,
+        objectTest: {
+          id: 1234000012, name: '慕课期末考试', contentType: 6, deadline,
+          objTotalScore: 40, userSubmitStatus: 2, userEffectStatus: 10
+        }
+      }
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '11' });
+  const inner = items.find(item => item.title === '慕课期末考试');
+  assert.ok(inner, 'the inner objectTest should be extracted');
+  assert.equal(inner.examSubmitted, true);
+  assert.equal(inner.checkedOff, true);
+});
+
+test('getNewExamList usedTryCount is merged into the matching new SPOC exam', () => {
+  const deadline = new Date('2026-11-05T21:59:00').getTime();
+  const course = { courseId: 'NEU-1486374162', termId: '1488279445' };
+  const dto = {
+    result: { mocTermDto: { chapters: [{
+      id: 1253331006, name: '第1章',
+      exam: {
+        id: 1259077203, examId: 1233693854, chapterId: 1253331006,
+        name: '期中考试', contentType: 6, deadline, score: 56, usedTryCount: 0
+      }
+    }] } }
+  };
+  const newExamList = {
+    code: 0,
+    result: [{
+      id: 1233693854, chapterId: 1253331006, name: '期中考试',
+      usedTryCount: 1, tryTime: 1
+    }]
+  };
+  const merged = mergeNewExamListIntoTermDto(dto, newExamList);
+  const items = extractHomeworkFromTermDto(merged, course);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].type, 'exam');
+  assert.equal(items[0].examSubmitted, true);
+  assert.equal(items[0].usedTryCount, 1);
+  assert.equal(items[0].checkedOff, true);
+});
+
+test('getNewExamList merge never lowers an existing positive usedTryCount', () => {
+  const dto = { result: { mocTermDto: { chapters: [{
+    id: 1, exam: { id: 9, examId: 9, name: '期中考试', contentType: 6, usedTryCount: 2 }
+  }] } } };
+  const merged = mergeNewExamListIntoTermDto(dto, {
+    code: 0,
+    result: [{ id: 9, name: '期中考试', usedTryCount: 1 }]
+  });
+  assert.equal(merged.result.mocTermDto.chapters[0].exam.usedTryCount, 2);
+});
+
+test('mergeNewExamListIntoTermDto leaves non-matching payloads untouched', () => {
+  const dto = { result: { mocTermDto: { chapters: [{
+    id: 1, exam: { id: 9, name: '期中考试', contentType: 6, usedTryCount: 0 }
+  }] } } };
+  const merged = mergeNewExamListIntoTermDto(dto, { code: 0, result: [{ id: 999, name: '别的东西', usedTryCount: 1 }] });
+  assert.equal(merged, dto);
 });
 
 test('a non-exam node with examId:-1 is not promoted to an exam', () => {

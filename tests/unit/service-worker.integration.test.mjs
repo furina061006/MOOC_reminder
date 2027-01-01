@@ -939,6 +939,39 @@ test('cleared completed items stay cleared across the next API sync', async () =
   assert.deepEqual(h.storageData.get('dismissed_completed_uids') || [], []);
 });
 
+test('COURSE_API_DATA merges new-exam list usedTryCount into an existing SPOC exam', async () => {
+  const deadline = new Date('2026-11-05T21:59:00').getTime();
+  const course = { courseId: 'NEU-1486374162', termId: '1488279445', courseType: 'spoc' };
+  const dto = {
+    result: { mocTermDto: { chapters: [{
+      id: 1253331006, name: '第1章',
+      exam: {
+        id: 1259077203, examId: 1233693854, chapterId: 1253331006,
+        name: '期中考试', contentType: 6, deadline, score: 56, usedTryCount: 0
+      }
+    }] } }
+  };
+  const newExamRawData = JSON.stringify({
+    code: 0,
+    result: [{
+      id: 1233693854, chapterId: 1253331006, name: '期中考试',
+      usedTryCount: 1, tryTime: 1
+    }]
+  });
+  h.storageData.set('homework_items', []);
+  seedCourses([course]);
+
+  const response = await sendMessage({ type: 'COURSE_API_DATA', course, rawData: dto, newExamRawData });
+
+  assert.equal(response.success, true);
+  const items = storedItems();
+  assert.equal(items.length, 1);
+  assert.equal(items[0].title, '期中考试');
+  assert.equal(items[0].usedTryCount, 1);
+  assert.equal(items[0].examSubmitted, true);
+  assert.equal(items[0].checkedOff, true);
+});
+
 test('RESET_DATA clears the dismissed tombstone list', async () => {
   h.storageData.set('dismissed_completed_uids', ['X_tid1_ch_le_hw1']);
   h.storageData.set('courses', [{ courseId: 'BIT-9', termId: '9', courseType: 'mooc' }]);
@@ -1325,7 +1358,95 @@ test('PAGE_RSC_DATA adds exams from the new learn shell Flight payload', async (
   assert.ok(exam, 'the exam must be stored');
   assert.equal(exam.type, 'exam');
   assert.equal(exam.checkedOff, false);
+  assert.equal(exam.examSubmitted, false, 'part submitStatus/usedTryCount is the source of truth, not top-level status');
   assert.equal(new Date(exam.deadline).getTime(), deadline, 'deadline keeps the epoch value');
+});
+
+test('exam submission from Flight survives later DTO payloads without parts', async () => {
+  h.storageData.set('homework_items', []);
+  h.storageData.delete('dismissed_completed_uids');
+  const deadline = new Date('2027-01-07T23:30:00').getTime();
+  const course = {
+    courseId: 'NEU-1002822009', termId: '1488060444', courseName: '概率论与数理统计',
+    schoolName: '东北大学', courseType: 'mooc'
+  };
+  seedCourses([course]);
+
+  const outline = {
+    termId: '1488060444', courseId: '1002822009', chapters: [],
+    exams: [{
+      id: '1233328284', name: '期末考试', taskType: 'exam', nodeType: 'legacy-exam',
+      status: 'submitted', deadline, totalScore: 100,
+      parts: [{ id: '1258593956', name: '客观题', deadline, submitStatus: 2, usedTryCount: 1 }]
+    }]
+  };
+  const flight = '14:["$","$L21",null,{"outline":' + JSON.stringify(outline) + '}]';
+  const script = 'self.__next_f.push([1,' + JSON.stringify(flight) + '])';
+  await sendMessage({ type: 'PAGE_RSC_DATA', course, text: script });
+
+  let exams = h.storageData.get('homework_items').filter((i) => i.type === 'exam');
+  assert.equal(exams.length, 1);
+  assert.equal(exams[0].checkedOff, true);
+  assert.equal(exams[0].examSubmitted, true);
+  assert.equal(exams[0].completionReason, 'auto');
+
+  // chapter.exam from the older DTO shape has no parts. It must not flip the
+  // exam back to unfinished just because it cannot see the submission state.
+  for (let i = 0; i < 2; i++) {
+    await sendMessage({
+      type: 'COURSE_API_DATA',
+      course,
+      rawData: { result: { mocTermDto: { chapters: [{
+        id: '1252504312', name: '期末考试', nodeType: 'legacy-exam', examId: '1233328284',
+        contentType: 2, lessons: [],
+        exam: {
+          id: '1233328284', name: '2026-2027学年秋季学期期末试卷',
+          deadline, totalScore: 100, contentType: 6
+        }
+      }] } } }
+    });
+  }
+
+  exams = h.storageData.get('homework_items').filter((i) => i.type === 'exam');
+  assert.equal(exams.length, 1);
+  assert.equal(exams[0].checkedOff, true);
+  assert.equal(exams[0].examSubmitted, true);
+});
+
+test('an exam explicitly reported unsubmitted can revert an earlier auto completion', async () => {
+  h.storageData.set('homework_items', []);
+  h.storageData.delete('dismissed_completed_uids');
+  const deadline = new Date('2027-01-07T23:30:00').getTime();
+  const course = {
+    courseId: 'NEU-1002822009', termId: '1488060444', courseName: '概率论与数理统计',
+    schoolName: '东北大学', courseType: 'mooc'
+  };
+  seedCourses([course]);
+  h.storageData.set('homework_items', [{
+    uid: 'NEU-1002822009_tid1488060444_ch_le_hw1233328284',
+    courseId: course.courseId, termId: course.termId, title: '期末考试', type: 'exam',
+    examId: '1233328284', homeworkId: '1233328284', deadline: new Date(deadline).toISOString(),
+    checkedOff: true, manuallyCheckedOff: false, autoDetectedCompleted: true,
+    completionReason: 'auto', status: 'completed', examSubmitted: true, apiCompleted: true,
+    firstSeen: '2026-12-01T00:00:00.000Z'
+  }]);
+
+  const outline = {
+    termId: '1488060444', courseId: '1002822009', chapters: [],
+    exams: [{
+      id: '1233328284', name: '期末考试', taskType: 'exam', nodeType: 'legacy-exam',
+      status: 'submitted', deadline, totalScore: 100,
+      parts: [{ id: '1258593956', name: '客观题', deadline, submitStatus: 0, usedTryCount: 0 }]
+    }]
+  };
+  const flight = '14:["$","$L21",null,{"outline":' + JSON.stringify(outline) + '}]';
+  const script = 'self.__next_f.push([1,' + JSON.stringify(flight) + '])';
+  await sendMessage({ type: 'PAGE_RSC_DATA', course, text: script });
+
+  const exam = h.storageData.get('homework_items').find((i) => i.type === 'exam');
+  assert.equal(exam.examSubmitted, false);
+  assert.equal(exam.checkedOff, false);
+  assert.equal(exam.status, 'unfinished');
 });
 
 test('the same exam arriving from term DTO and Flight data is stored once', async () => {
@@ -2162,6 +2283,192 @@ test('DWR 明确返回互评未完成时允许从已完成回退为未完成', a
   assert.equal(item.checkedOff, false);
   assert.equal(item.autoDetectedCompleted, false);
   assert.equal(item.status, 'unfinished');
+});
+
+test('COURSE_API_DATA 使用内容脚本上报的 userId 查询 DWR', async () => {
+  const course = seedPeerReviewCourse();
+  h.setCookieGetResponder(async () => null);
+  const dwrCalls = installDwrResponder(EVAL_DWR_DONE);
+
+  const res = await sendMessage(
+    {
+      type: 'COURSE_API_DATA',
+      course,
+      rawData: peerReviewPayload(),
+      userId: '1000000100'
+    },
+    { tab: { id: 84 } }
+  );
+
+  assert.equal(res.success, true);
+  assert.equal(dwrCalls.length, 1, 'valid page userId must skip the HTML fallback');
+  assert.match(dwrCalls[0].options.body, /c0-param1=NUMBER:1000000100/);
+  assert.equal(storedItems()[0].peerReviewDone, true);
+  assert.equal(storedItems()[0].checkedOff, true);
+});
+
+test('COURSE_API_DATA 优先通过内容脚本页面代理查询 DWR', async () => {
+  // 2027-01-01 Quark: SW direct fetch produced no usable DWR result. The sender
+  // page is same-origin with the course site, so prefer its fetch.
+  const course = seedPeerReviewCourse();
+  h.setCookieGetResponder(async () => null);
+  const proxyCalls = [];
+  const directCalls = [];
+  h.setTabMessageResponder(async (tabId, msg) => {
+    if (msg && msg.type === 'EVALUATE_DWR_FETCH') {
+      proxyCalls.push({ tabId, msg });
+      return { success: true, status: 200, text: EVAL_DWR_DONE };
+    }
+    return true;
+  });
+  setFetchResponder(async (url) => {
+    directCalls.push(String(url));
+    throw new Error('SW direct DWR fetch should not be used when the page proxy works');
+  });
+  try {
+    const res = await sendMessage(
+      {
+        type: 'COURSE_API_DATA',
+        course,
+        rawData: peerReviewPayload(),
+        userId: '1000000100'
+      },
+      { tab: { id: 84 } }
+    );
+
+    assert.equal(res.success, true);
+    assert.equal(proxyCalls.length, 1);
+    assert.equal(proxyCalls[0].tabId, 84);
+    assert.equal(
+      proxyCalls[0].msg.url,
+      'https://www.icourse163.org/dwr/call/plaincall/MocEvaluateBean.getEvaluateStatus.dwr'
+    );
+    assert.match(proxyCalls[0].msg.body, /c0-param0=NUMBER:1258596664/);
+    assert.match(proxyCalls[0].msg.body, /c0-param1=NUMBER:1000000100/);
+    assert.equal(directCalls.length, 0);
+    assert.equal(storedItems()[0].peerReviewDone, true);
+    assert.equal(storedItems()[0].checkedOff, true);
+  } finally {
+    h.setTabMessageResponder(null);
+    setFetchResponder(async () => { throw new Error('offline (test stub)'); });
+  }
+});
+
+test('COURSE_API_DATA 在 Cookie 缺失时从个人中心链接解析 userId', async () => {
+  const course = seedPeerReviewCourse();
+  h.setCookieGetResponder(async () => null);
+  const dwrCalls = installDwrResponder(
+    EVAL_DWR_DONE,
+    '<a href="https://www.icourse163.org/home.htm?userId=1000000201#/home/course">个人中心</a>'
+  );
+
+  await sendMessage(
+    { type: 'COURSE_API_DATA', course, rawData: peerReviewPayload() },
+    { tab: { id: 85 } }
+  );
+
+  assert.equal(dwrCalls.length, 1);
+  assert.match(dwrCalls[0].options.body, /c0-param1=NUMBER:1000000201/);
+  assert.equal(storedItems()[0].checkedOff, true);
+});
+
+test('PAGE_SPOC_EXAMS marks a source-term SPOC exam submitted and survives DTO refresh', async () => {
+  const course = {
+    courseId: 'NEU-1486300165', termId: '1488061441',
+    courseName: '大学物理（二）', schoolName: '东北大学', courseType: 'spoc'
+  };
+  seedCourses([course]);
+  h.storageData.set('homework_items', []);
+  h.storageData.delete('dismissed_completed_uids');
+  h.setTabMessageResponder(null);
+  h.setCookieGetResponder(async () => null);
+
+  const deadline = new Date('2027-01-04T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [{
+      id: 1252506344, name: '期末考试', lessons: [],
+      exam: {
+        id: 1258596666, name: '慕课期末考试', contentType: 6, deadline,
+        score: 40, totalScore: null, scorePubStatus: 2, usedTryCount: 0,
+        examId: '1233325312'
+      }
+    }] } }
+  };
+
+  await sendMessage({ type: 'COURSE_API_DATA', course, rawData: payload }, { tab: { id: 86 } });
+  let exam = storedItems().find(i => i.type === 'exam');
+  assert.ok(exam);
+  assert.equal(exam.checkedOff, false, 'the DTO has no usedTryCount for this exam');
+  assert.equal('examSubmitted' in exam, false);
+
+  const res = await sendMessage({
+    type: 'PAGE_SPOC_EXAMS',
+    courseId: course.courseId,
+    termId: course.termId,
+    exams: [{
+      title: '慕课期末考试',
+      statusText: '答案已成功提交！请耐心等待成绩公布',
+      buttonText: '进入考试',
+      buttonDisabled: true
+    }]
+  }, { tab: { id: 86 } });
+  assert.equal(res.success, true);
+
+  exam = storedItems().find(i => i.type === 'exam');
+  assert.equal(exam.examSubmitted, true);
+  assert.equal(exam.checkedOff, true);
+  assert.equal(exam.autoDetectedCompleted, true);
+  assert.equal(exam.status, 'completed');
+  assert.equal(exam.completionReason, 'auto');
+
+  // A later API refresh still cannot see the submission (usedTryCount 0, no
+  // totalScore) but must not undo the DOM-confirmed completion.
+  await sendMessage({ type: 'COURSE_API_DATA', course, rawData: payload }, { tab: { id: 86 } });
+  exam = storedItems().find(i => i.type === 'exam');
+  assert.equal(exam.examSubmitted, true);
+  assert.equal(exam.checkedOff, true);
+  assert.equal(exam.status, 'completed');
+  assert.equal(exam.completionReason, 'auto');
+});
+
+test('PAGE_SPOC_EXAMS matches the route term and reads 有效提交次数 on the new card', async () => {
+  const course = {
+    courseId: 'NEU-1486374162', termId: '1488279445', activeTermId: '1488001444',
+    courseName: '模拟电子技术基础', schoolName: '东北大学', courseType: 'spoc'
+  };
+  seedCourses([course]);
+  h.storageData.set('homework_items', [{
+    uid: 'NEU-1486374162_tid1488279445_ch1253331006_le_hw1259077203',
+    courseId: course.courseId, termId: '1488279445', courseType: 'spoc',
+    title: '期中考试', type: 'exam', deadline: '2026-11-05T21:59:00+08:00',
+    checkedOff: false, manuallyCheckedOff: false, usedTryCount: 0,
+    score: 56, scorePubStatus: 2, testId: '', examId: '1233693854',
+    status: 'unfinished'
+  }]);
+
+  const res = await sendMessage({
+    type: 'PAGE_SPOC_EXAMS',
+    courseId: course.courseId,
+    // Real SPOC page: source/real term is 1488001444 while the route shell is
+    // 1488279445. The stored item is keyed on the route term.
+    termId: '1488001444',
+    routeTermId: '1488279445',
+    exams: [{
+      title: '期中考试',
+      statusText: '',
+      buttonText: '进入考试',
+      buttonDisabled: false,
+      validSubmissionText: '有效提交次数：1/1'
+    }]
+  }, { tab: { id: 87 } });
+  assert.equal(res.success, true);
+
+  const exam = storedItems().find(i => i.title === '期中考试');
+  assert.equal(exam.examSubmitted, true);
+  assert.equal(exam.examSubmittedSource, 'spoc-dom');
+  assert.equal(exam.checkedOff, true);
+  assert.equal(exam.autoDetectedCompleted, true);
+  assert.equal(exam.status, 'completed');
 });
 
 test('次级去重分支同样保留已确认的互评完成状态', async () => {

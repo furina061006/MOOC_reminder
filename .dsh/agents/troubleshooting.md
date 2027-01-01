@@ -121,6 +121,69 @@ Flight 的 `outline.exams[]`（短标题、UID 无章节上下文）。平台 `e
 无需重置数据。取证可看 SW Console 的 `COURSE_API_DATA` / `PAGE_RSC_DATA` 日志与 `homework_items` 里两条考试的
 `uid` / `homeworkId` / `examId`。
 
+### 互评作业 / SPOC 考试仍显示「手动确认」（2027-01）
+
+**互评作业**：先看条目字段（SW Console 用 `tools/diagnostics/dump-extension-state.js` 或 `chrome.storage.local.get('homework_items')`）：
+
+- `type: 'homework'`、`enableEvaluation: true`、`usedTryCount > 0`、`scorePubStatus !== 2`、`testId` 非空 → 应该进入 DWR 查询；
+- 字段齐全但 `peerReviewDone` 缺失时，看 SW Console 是否出现 `互评状态查询跳过：无法解析 userId`，或 `互评状态查询：N 份待查，成功 0 份`。新版学习页的 userId 由 content script 随 `COURSE_API_DATA` 上报；**重载扩展后必须刷新课程页**，已有标签页里的旧 content script 不会自动更新；
+- 新增日志 `互评状态查询 userId 来源：内容脚本页面|SW 回退` 与 `互评 DWR 直连失败：HTTP …` 用来区分「userId 没拿到」「userId 来源不对」「DWR 请求通道失败」。2027-01-01 Quark 的案例是来源为「SW 回退」附近仍能解析出 id，但 SW 直连两次都无结果；现在会优先走发送页面的同源 fetch，SW 直连只作后备；
+- 用页面上的 `webUser.id` 直接请求 DWR 若返回 `stepEvaluated:true, stepSelfEvaluated:true`，说明查询参数与登录态正常，问题在 userId 解析或请求通道，而不是筛选条件。
+
+**SPOC 考试**：大学物理（二）等页面的「慕课期末考试」旧卡片在「源课程内容」展开后有明确的
+`.j-status`（如「答案已成功提交！请耐心等待成绩公布」）；模拟电子技术基础这类新版卡片则看
+「有效提交次数」（如 `1/1`，> 0 即已提交），该数字由 `getNewExamList.rpc` 返回，BATCH 刷新时会
+按 term 取回并合并进 DTO；接口失败时才退回页面 DOM。旧版 DTO 里 `score` 是总分、`usedTryCount: 0` 时
+**仅凭这些**不能判定；但旧版源课程的内层 test 在 `getLastLearnedMocTermDto` 里有 `userSubmitStatus`（2=已提交），
+2027-01-01 已接入 `resolveLegacyExamSubmission()`：客观题另要求 `userEffectStatus !== 0`，主观题只看
+`userSubmitStatus`；带 `objectTest`/`subjectTest` 的外层要求所有子项都提交。这样**重新导入课程后，
+刷新不必先打开考试页**。
+旧版源课程卡片在**折叠时也没有** `.u-examInfoItem` / `.j-status`（2027-01-01 大学物理、模拟电子的折叠 HTML
+里都没有；它们是展开后由 `jst-examObjInfoItem` / `jst-examSbjInfoItem` 模板追加的），不要拿初始 DOM
+是否存在它来判断来路；`.fIbzU` 是 CSS module 哈希类。两类卡片现在都会自动点标题展开读取。
+只有**展开后仍然**没有明确状态、且 API 的 `userSubmitStatus` / `getNewExamList` 的 `usedTryCount`
+也都没有明确信号时，才保持「手动确认」。
+重载扩展后需要刷新课程页；考试页 DOM 是 API 缺字段时的后备，要重新读取就打开/刷新
+`SPOC 的考试列表页`（后台 API 刷新只读 DTO，不会产生 DOM 上报）。可对比
+`homework_items` 里的 `examSubmitted`、`examSubmittedSource` 与 SW Console 的
+`PAGE_SPOC_EXAMS: N card(s) … from <pageUrl> | classified / updated` 日志。若 Console 完全没有这行，
+说明上报的 content script 没在 SPOC 考试页上运行，而不是新卡片没解析出来。
+
+**2027-01-01 真实日志的坑**：用户打开大学物理（二）的「测验与作业」页
+（URL 结尾 `#/learn/testlist`，28 张作业/测验卡）后，日志仍是 `classified: 0`。真正的
+「考试」菜单是 `#/learn/examlist`（页面左侧菜单「考试」）。从「测验与作业」切到「考试」
+只改 hash；新版 content script 会在 `hashchange` 后 800ms/2500ms 补报，所以先看日志里的
+`from` 是否已变成 examlist。不要用 testlist 页的 28 张卡判断考试检测失败。
+
+**2027-01-01 重新导入 / 清空数据后考试全部「手动确认」**：点击刷新时插件只打开一个
+`#/learn/testlist` 临时页是正常的——该页负责 API 批量刷新。以前 SPOC 考试只能靠
+DOM，重新导入后没有打开过考试页就丢了状态。现在：
+
+- 旧版期末考试：从 `getLastLearnedMocTermDto` 内层 test 的 `userSubmitStatus` 判定（见上）；
+- 新版「期中考试」：BATCH 时顺带请求 `courseBean.getNewExamList.rpc`，把 `usedTryCount` 合并进 DTO
+  后判定；拿不到该接口时才退回 DTO `parts[]` 或考试页「有效提交次数」。
+
+所以重新导入后点刷新应自动恢复，考试页只是后备。若刷新后仍全手动：确认扩展已重载
+（旧 content script 没有新提取器）、看 SW Console 的 `COURSE_API_DATA` 提取日志；
+仍无法判断时，提供考试节点的字段名（不要 Cookie/userId）即可继续排查。
+
+**两类考试卡默认折叠**：
+- 新版（模拟电子「期中考试」）折叠时 React 不渲染「有效提交次数」那一行，DOM 里只有标题和阶段；
+- 旧版源课程考试（大学物理「慕课期末考试」、模拟电子「模拟电子技术基础期末考试试卷」）折叠时
+  没有 `.u-examInfoItem` / `.j-status`，展开后才由模板追加。
+
+2027-01-01 修复后 content script 会先点标题展开（新版 `.fBcjZ`、旧版 `.j-titleBox`）、等详情
+出现（最多 2 秒）再读取，读到证据后恢复折叠；证据按卡片 id 缓存在页面内存里。因此
+`PAGE_SPOC_EXAMS` 可能要等一两秒才出现，而 `REQUEST_COURSE_LINKS` 的存活应答会先返回。
+如果日志仍然 `classified: 0`，先确认当时展开后卡片里确实有状态/次数；如果没有，
+把当前展开卡片的 outerHTML（不是整页）发来。
+
+看这行日志的三个数：
+
+- `pageUrl` 的 hash 不是考试列表路由（或卡片数远多于考试卡片数，如 2027-01-01 大学物理的 28 张）→ 当前在内容/测验页，页面上没有考试的 `.j-status`，需要真正打开「考试」栏目；
+- `classified: 0` → 页面上没有可识别的明确状态（可能不在考试页，或卡片没有 `.j-status`/有效提交次数）；
+- `classified > 0` 但 `updated: 0` → 状态读到了但未匹配到存储条目：核对日志里的卡片标题。大学物理（二）的真实卡片同时有外层 `h4.j-name`「期末考试」和内层 `.u-examInfoItem h4.j-name.tname`「慕课期末考试」，代码必须取内层（2027-01-01 修复）。
+
 ### 只抓到几条，而且名字很通用（「本周作业」这类）
 
 症状：DTO 里节点数明显多于界面条数，而留下的名字是「本周作业 / 本周测验 / 本周测试」这种通用名。2026-10-21 的实例：智慧慕课 `NEU-1002123005`（`/mooc/learn/…/assessments?tid=1488158441`）八周共 16 条，界面只剩 3 条。

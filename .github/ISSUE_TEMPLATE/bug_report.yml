@@ -17,8 +17,8 @@ body:
     id: version
     attributes:
       label: 插件版本
-      description: 在 `chrome://extensions` 的卡片上，或设置页底部可以看到（形如 1.0.1）。
-      placeholder: "1.0.1"
+      description: 在 `chrome://extensions` 的卡片上，或设置页底部可以看到（形如 1.3.0）。
+      placeholder: "1.3.0"
     validations:
       required: true
   - type: input

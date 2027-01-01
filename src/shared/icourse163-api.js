@@ -18,6 +18,8 @@
  * DOM scraper regardless of icourse163's internal id scheme.
  */
 
+import { resolveExamSubmission, resolveLegacyExamSubmission } from './exam-status.js';
+
 export const ICOURSE_ORIGIN = 'https://www.icourse163.org';
 export const CSRF_COOKIE_NAME = 'NTESSTUDYSI';
 
@@ -272,6 +274,95 @@ export function classifyType(name, rawType) {
   return 'homework';
 }
 
+function isExamLikeNode(node) {
+  if (!node || typeof node !== 'object') return false;
+  const task = String(node.taskType || '').toLowerCase();
+  const nodeType = String(node.nodeType || '').toLowerCase();
+  return String(node.contentType || '') === '6' ||
+    String(node.type || '') === '6' ||
+    String((node.test && node.test.type) || '') === '6' ||
+    task === 'exam' || nodeType === 'exam' || nodeType === 'legacy-exam' ||
+    node.examId != null;
+}
+
+function mergeOneNewExam(node, newExam) {
+  let merged = false;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      if (mergeOneNewExam(child, newExam)) merged = true;
+    }
+    return merged;
+  }
+  if (!node || typeof node !== 'object') return false;
+
+  let matches = false;
+  if (isExamLikeNode(node)) {
+    const newIds = [newExam.id, newExam.examId, newExam.chapterId]
+      .filter(v => v != null && v !== '')
+      .map(String);
+    const nodeIds = [
+      node.id, node.examId, node.chapterId,
+      node.test && node.test.id, node.test && node.test.examId
+    ].filter(v => v != null && v !== '').map(String);
+    if (nodeIds.some(id => newIds.includes(id))) {
+      matches = true;
+    } else {
+      const newName = String(newExam.name || '').trim();
+      const nodeName = String(node.name || (node.test && node.test.name) || '').trim();
+      if (newName && nodeName === newName) {
+        const newChapter = newExam.chapterId != null ? String(newExam.chapterId) : '';
+        const nodeChapter = node.chapterId != null ? String(node.chapterId) : '';
+        if (!newChapter || !nodeChapter || newChapter === nodeChapter) matches = true;
+      }
+    }
+  }
+  if (matches) {
+    // New SPOC exam cards derive completion from these exact fields. Do not
+    // copy parts[] here: the term DTO is authoritative for part-level logic.
+    // Keep a positive count monotonic: never let a lower value erase an
+    // existing submitted signal.
+    if (newExam.usedTryCount != null) {
+      const incoming = Number(newExam.usedTryCount);
+      const current = Number(node.usedTryCount);
+      if (!Number.isFinite(current) || !Number.isFinite(incoming) || incoming >= current) {
+        node.usedTryCount = newExam.usedTryCount;
+      }
+    }
+    if (newExam.tryTime != null) node.tryTime = newExam.tryTime;
+    merged = true;
+  }
+
+  for (const key of Object.keys(node)) {
+    const value = node[key];
+    if (value && typeof value === 'object') {
+      if (mergeOneNewExam(value, newExam)) merged = true;
+    }
+  }
+  return merged;
+}
+
+/**
+ * Merge getNewExamList.rpc card data into the getLastLearnedMocTermDto payload.
+ *
+ * The 2026-10 SPOC new-exam card (期中考试) gets its 有效提交次数 from
+ * getNewExamList.rpc, not from the term DTO; the term DTO still owns the item
+ * identity. Matching the card's id/chapterId/name lets the normal extractor
+ * see the real usedTryCount during a background refresh (e.g. after re-import)
+ * without opening the exam page.
+ */
+export function mergeNewExamListIntoTermDto(dtoInput, newExamInput) {
+  const dto = coerceJson(dtoInput);
+  const payload = coerceJson(newExamInput);
+  const list = payload && Array.isArray(payload.result) ? payload.result : [];
+  const term = dto && dto.result && dto.result.mocTermDto;
+  if (!dto || !term || list.length === 0) return dtoInput;
+  let merged = false;
+  for (const newExam of list) {
+    if (newExam && mergeOneNewExam(term, newExam)) merged = true;
+  }
+  return merged ? dto : dtoInput;
+}
+
 // ─── Main Extraction ───────────────────────────────────
 
 /**
@@ -363,9 +454,20 @@ export function extractHomeworkFromTermDto(input, course) {
           || (explicitExam ? parseInt(firstPartNumber(node, ['usedTryCount']), 10) : 0) || 0;
         const submitted = usedTryCount > 0 && (nType === 3 || nType === 6);
         const inPeerReview = phase === 'peerreview';
-        const done = (score != null && totalScore != null && score > 0)
+        // 新版普通课程考试：平台自己的卡片判定优先看每个子卷的
+        // submitStatus / usedTryCount（不认顶层 status，见 exam-status.js）。
+        let examSubmitted = isExamNode ? resolveExamSubmission(node) : null;
+        // 旧版 SPOC 源课程的 inner test 用 userSubmitStatus 表示已提交；平台
+        // 卡片也是读这个字段显示「答案已成功提交」。新版 parts[] 优先。
+        if (isExamNode && examSubmitted == null) examSubmitted = resolveLegacyExamSubmission(node);
+        const legacyDone = (score != null && totalScore != null && score > 0)
           || (submitted && !inPeerReview)
           || hasCompletedText(node, 0);
+        // Old/SPOC exams without parts[] may still expose a reliable legacy
+        // completion signal (usedTryCount/score/text). Only ever promote true;
+        // false/unknown stays unset so DOM evidence can fill it in.
+        if (isExamNode && examSubmitted == null && legacyDone) examSubmitted = true;
+        const done = examSubmitted != null ? examSubmitted : legacyDone;
         const testId = nt2.id != null ? String(nt2.id) : (node.testId != null ? String(node.testId) : '');
         const enableEvaluation = node.enableEvaluation != null ? node.enableEvaluation : nt2.enableEvaluation;
         const scorePubStatus = parseInt(
@@ -393,6 +495,7 @@ export function extractHomeworkFromTermDto(input, course) {
           autoDetectedCompleted: done,
           completionReason: done ? 'auto' : null,
           hwPhase: phase,
+          ...(examSubmitted != null ? { examSubmitted } : {}),
           enableEvaluation: Boolean(enableEvaluation),
           usedTryCount,
           scorePubStatus,
@@ -448,20 +551,6 @@ export function extractHomeworkFromTermDto(input, course) {
 
   visit(data, '', '');
 
-  if (out.length === 0) {
-    const topKeys = data ? Object.keys(data) : [];
-    console.log('[MOOC Reminder] apiExtractHomework: top-level keys:', topKeys);
-    const resultObj = data && data.result;
-    if (resultObj && typeof resultObj === 'object') {
-      console.log('[MOOC Reminder] apiExtractHomework: result keys:', Object.keys(resultObj));
-      for (const rk in resultObj) {
-        if (Object.prototype.hasOwnProperty.call(resultObj, rk) && typeof resultObj[rk] === 'object' && resultObj[rk] !== null) {
-          console.log('[MOOC Reminder] result.' + rk + ' keys:', Object.keys(resultObj[rk]).slice(0, 15));
-        }
-      }
-    }
-  }
-
   // 去重：名字几乎相同且共前缀的噪音项（如 "期末测试题" vs "期末测试"）。
   //
   // 只能在**同一个 chapter + lesson 容器内**合并。2026-10 智慧慕课
@@ -503,7 +592,7 @@ export function extractHomeworkFromTermDto(input, course) {
 
   if (nearMisses.length > 0) {
     // Deliberately actionable: when a course looks like it is missing items, this
-    // line names the contentType the gate rejected. See CLAUDE.md「抓不到/抓不全条目」.
+    // line names the contentType the gate rejected. See .dsh/agents/troubleshooting.md.
     console.log('[MOOC Reminder] extractHomeworkFromTermDto: ' + nearMisses.length +
       ' 个节点有名字+截止/分数但被类型门槛拦下（若某课程条目缺失，先看这里）:', JSON.stringify(nearMisses));
   }

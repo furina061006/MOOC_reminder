@@ -16,7 +16,7 @@
 2. 打开浏览器扩展管理页 `chrome://extensions/`，开启右上角「开发者模式」。
 3. 点击左上角「加载已解压的扩展」。
 4. 选择解压出来的 `MOOC_reminder` 文件夹。
-5. 确定启用后，回到浏览器主页面，点击右上角的拼图（拓展）图标，将本插件固定到工具栏，以便观看`未完成`和`即将截止`的作业个数.
+5. 确定启用后，回到浏览器主页面，点击右上角的拼图（拓展）图标，将本插件固定到工具栏，以便随时看到 `未完成` 和 `即将截止` 的作业数量。
   <img src="https://raw.githubusercontent.com/furina061006/MOOC_reminder/main/docs/images/extension.png" alt="插件固定" width="320">
 
 > [!WARNING]
@@ -41,7 +41,7 @@
    <img src="https://raw.githubusercontent.com/furina061006/MOOC_reminder/main/docs/images/popup.png" alt="popup 页面" width="320">
 
 4. 之后点 popup 里的刷新按钮可手动刷新；打开任意课程页也会自动刷新（30 分钟内不重复，另有 12 小时周期兜底）。
-5. 完成状态自动检测；互评中的作业会自动查询互评与自评是否完成（查询不到时仍可手动确认），考试需要你手动确认。
+5. 完成状态自动检测；互评中的作业会自动查询互评与自评是否完成（查询不到时仍可手动确认）；新版普通课程考试按各子卷提交状态判定，旧版/新版 SPOC 考试会读取平台接口与考试卡片状态；其余情况仍可手动确认。
 
 ## 常用功能
 
@@ -51,8 +51,8 @@
 - **按课程分组**:
   可按「未完成 / 已过期 / 已完成 / 全部」筛选，点条目直接跳到作业页
 
-- **测验、作业都自动检测完成状态**:
-  互评中的作业会自动查询互评与自评是否完成，查询不到时明确标「手动确认」；考试标「手动确认」
+- **测验、作业与考试都自动检测完成状态**:
+  互评中的作业会自动查询互评与自评是否完成；普通课程考试与旧版/新版 SPOC 考试都能自动检测提交状态，读不到明确状态时标「手动确认」
 
 - ⏰ 多档截止提醒、📊 每日摘要、📅 日历导出（`.ics`）、📝 手动添加、🔕 课程静音、🧹 清理已完成
 - ⚙️ 设置页可调检查间隔、提醒阈值、免打扰时段，并查看「错误报告」
@@ -66,13 +66,13 @@
 - **仅支持中国大学MOOC**：不支持学堂在线、超星等其他平台。
 - **不跨设备同步**：数据存在浏览器本地。
 - **平台接口改版可能暂时失效**：抓取依赖 icourse163 的 API。
-- **互评完成检测依赖平台页面接口**：互评中的作业会尝试调用平台 DWR 接口判断互评+自评是否完成；接口改版、登录态异常或读不到用户 id 时会退回「手动确认」。
-- **考试完成无法可靠自动检测**：同样标「手动确认」（成绩/提交状态仍正常检测）。
+- **互评完成检测依赖平台页面接口**：互评中的作业会尝试调用平台内部接口判断互评+自评是否完成；接口改版、登录态异常或读不到用户 id 时会退回「手动确认」。
+- **考试自动检测依赖新版学习页数据与 SPOC 接口/页面状态**：普通课程会读取平台页面内联数据中各子卷的提交状态，所有子卷都明确已提交才自动标记；SPOC 考试会读取平台接口与考试卡片上的提交状态；字段缺失或页面结构不匹配时仍标「手动确认」（成绩/提交状态仍正常检测）。
 
 ## 隐私说明
 
-**所有数据仅存储在浏览器本地**，不上传任何服务器，也不收集任何个人信息；插件只在中国大学MOOC 页面运行。
-唯一的对外请求是向 GitHub 查一次新版版本号（可在设置页关闭），不含任何作业或账号数据。
+**所有作业、课程与设置数据都只留存在浏览器本地**，不向第三方服务器上传，也不收集任何个人信息；插件只在中国大学MOOC 页面运行。
+抓取作业所需的请求只发给 `icourse163.org` 本身，使用你自己的登录态；唯一发往第三方的请求是向 GitHub 查一次新版版本号（可在设置页关闭），其中不含任何作业、课程或账号数据。
 
 存了什么、要了哪些权限、怎么自己核实 → [`docs/privacy.md`](https://github.com/furina061006/MOOC_reminder/blob/main/docs/privacy.md)
 
@@ -98,11 +98,12 @@
 - 项目事实的入口是 [`AGENTS.md`](https://github.com/furina061006/MOOC_reminder/blob/main/AGENTS.md)（红线 + 路由表），分主题的架构 / 平台 / SPOC / 不变量在 [`.dsh/agents/`](https://github.com/furina061006/MOOC_reminder/tree/main/.dsh/agents)。
 - 动手前读 [`CONTRIBUTING.md`](https://github.com/furina061006/MOOC_reminder/blob/main/CONTRIBUTING.md)：本地怎么加载扩展、`npm run validate`、以及**不要把抓取产物提交上来**这条红线。
 - 技术栈：Manifest V3 + 原生 JavaScript（零框架）；数据存 `chrome.storage.local`；内容脚本借页面登录态发起同源 XHR。
-- 小注：本插件 99.99% 的代码贡献依靠 Vibe Coding（Claude Code / deepseek harness + DeepSeek API）。
+- 小注：本插件 99.99% 的代码贡献依靠 Vibe Coding（Claude Code / DeepSeek Harness + DeepSeek API）。
 
 ## 致谢
 
 感谢 [@puresky271](https://github.com/puresky271) 贡献桌面通知、设置页、日历导出、SVG 图标系统与测试体系。
+感谢 [@DIM0x](https://github.com/DIM0x) 贡献互评完成状态自动检测（[PR #17](https://github.com/furina061006/MOOC_reminder/pull/17)）。
 完整名单与合并记录 → [`docs/contributors.md`](https://github.com/furina061006/MOOC_reminder/blob/main/docs/contributors.md)
 
 ## 许可证

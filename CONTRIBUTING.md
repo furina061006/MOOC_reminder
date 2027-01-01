@@ -1,7 +1,7 @@
 # 参与贡献
 
-谢谢你有兴趣帮忙！这个项目是「无后端」的浏览器扩展：所有数据只存在用户自己的
-`chrome.storage.local` 里，不上传任何服务器。参与方式有三种，按门槛从低到高：
+谢谢你有兴趣帮忙！这个项目是「无后端」的浏览器扩展：所有作业与设置数据只存在用户自己的
+`chrome.storage.local` 里，不向第三方服务器上传。参与方式有三种，按门槛从低到高：
 
 | 方式 | 入口 |
 | --- | --- |
@@ -41,6 +41,8 @@ npm run validate      # eslint + 全部单测，CI 跑的就是这个
 npm run logs:index    # 只在你写了 .dsh/logs/ 开发日志时需要：重新生成日志索引
 npm run package       # 可选：本地打一个「解压即可加载」的 zip，产物在仓库根目录
 ```
+
+需要真实验收浏览器行为时，按 [`tests/TEST-CHECKLIST.md`](tests/TEST-CHECKLIST.md) 走一遍。
 
 `.dsh/logs/README.md` 是**生成物**（索引的主题就是各日志的首行 `# 标题`），别手改：
 `npm run validate` 会断言它和生成结果一致，漏跑 `logs:index` 会被 CI 打回。
@@ -99,5 +101,5 @@ MOOC_reminder/
 
 ## 安全
 
-- 本扩展没有后端、没有账号体系，也不该往任何服务器发数据（唯一的对外请求是查 GitHub Release 版本）；
+- 本扩展没有后端、没有账号体系；只使用浏览器里 `icourse163.org` 的登录态向该站点自身的接口抓取数据，不向第三方服务器上传任何作业或账号数据（唯一发往第三方的请求是查 GitHub Release 版本，且不含作业或账号数据）；
 - 不要把 CI 改成 `pull_request_target` 再 checkout PR 的代码去跑——fork 的 PR 拿不到 secrets 是正确的安全边界，绕过它等于给供应链攻击开门。

@@ -65,6 +65,8 @@ import {
   resolveDownloadTarget
 } from '../shared/update-check.js';
 import { extractLearnOutlines, hasUsableExam } from '../shared/next-flight.js';
+import { resolveExamSubmission, resolveLegacyExamSubmission, classifySpocExamStatus } from '../shared/exam-status.js';
+import { mergeNewExamListIntoTermDto } from '../shared/icourse163-api.js';
 import {
   NETEASE_UID_COOKIE,
   EVALUATE_DWR_URL,
@@ -351,7 +353,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
       break;
     case 'badge-refresh':
       await updateBadgeFromStorage();
-      // 更新检查搭 12h 周期的便车，不额外增加 SW 唤醒（见 CLAUDE.md 调度策略）
+      // 更新检查搭 12h 周期的便车，不额外增加 SW 唤醒（见 .dsh/agents/scheduling.md）
       await checkForUpdates();
       break;    case 'daily-digest':
       await sendDailyDigestNotification();
@@ -436,7 +438,33 @@ async function resolveEvaluateUserId(course) {
   return '';
 }
 
-async function fetchEvaluateStatus(testId, userId) {
+async function fetchEvaluateStatus(testId, userId, proxyTabId) {
+  const body = buildEvaluateDwrBody(testId, userId);
+
+  // Prefer the page that just reported API data: its fetch keeps the course-site
+  // Origin and the page's login context, so it avoids SW-specific Origin/CORS
+  // failures (2027-01-01 Quark: SW direct fetch returned no usable result).
+  if (proxyTabId != null) {
+    try {
+      const proxied = await withTimeout(
+        chrome.tabs.sendMessage(proxyTabId, {
+          type: 'EVALUATE_DWR_FETCH',
+          url: EVALUATE_DWR_URL,
+          body
+        }),
+        EVALUATE_DWR_TIMEOUT_MS,
+        'evaluate DWR proxy timeout'
+      );
+      if (proxied && proxied.success && typeof proxied.text === 'string') {
+        const parsed = parseEvaluateStatusResponse(proxied.text);
+        if (parsed) return parsed;
+      }
+      console.debug('[MOOC Reminder] 互评 DWR 页面代理未返回可用结果，改用 SW 直连');
+    } catch (e) {
+      console.debug('[MOOC Reminder] 互评 DWR 页面代理失败，改用 SW 直连：', e.message);
+    }
+  }
+
   try {
     const resp = await withTimeout(
       fetch(EVALUATE_DWR_URL, {
@@ -447,29 +475,43 @@ async function fetchEvaluateStatus(testId, userId) {
           // 扩展上下文默认 Origin 是 chrome-extension://，会被 DWR 以 403 拒绝
           'Origin': ICOURSE_ORIGIN
         },
-        body: buildEvaluateDwrBody(testId, userId)
+        body
       }),
       EVALUATE_DWR_TIMEOUT_MS,
       'evaluate DWR timeout'
     );
-    if (!resp || !resp.ok) return null;
+    if (!resp || !resp.ok) {
+      console.warn('[MOOC Reminder] 互评 DWR 直连失败：HTTP', resp && resp.status);
+      return null;
+    }
     return parseEvaluateStatusResponse(await resp.text());
-  } catch {
+  } catch (e) {
+    console.warn('[MOOC Reminder] 互评 DWR 直连请求异常：', e.message);
     return null;
   }
 }
 
-async function queryPeerReviewStatuses(candidates, course) {
+function normalizeUserIdHint(value) {
+  const text = String(value || '').trim();
+  return /^\d{4,}$/.test(text) ? text : '';
+}
+
+async function queryPeerReviewStatuses(candidates, course, userIdHint, proxyTabId) {
   if (!candidates.length) return {};
-  const userId = await resolveEvaluateUserId(course);
-  if (!userId) return {};
+  const hint = normalizeUserIdHint(userIdHint);
+  const userId = hint || await resolveEvaluateUserId(course);
+  if (!userId) {
+    console.warn('[MOOC Reminder] 互评状态查询跳过：无法解析 userId');
+    return {};
+  }
+  console.log('[MOOC Reminder] 互评状态查询 userId 来源：', hint ? '内容脚本页面' : 'SW 回退');
 
   const statusByTestId = {};
   let cursor = 0;
   async function worker() {
     while (cursor < candidates.length) {
       const item = candidates[cursor++];
-      const status = await fetchEvaluateStatus(item.testId, userId);
+      const status = await fetchEvaluateStatus(item.testId, userId, proxyTabId);
       if (status) statusByTestId[item.testId] = status;
     }
   }
@@ -479,11 +521,11 @@ async function queryPeerReviewStatuses(candidates, course) {
 }
 
 // 所有“提取 → 合并”入口共用：页面抓取（COURSE_API_DATA）与后台刷新（apiRefreshCourse）。
-async function enrichAndReconcile(course, items) {
+async function enrichAndReconcile(course, items, userIdHint, proxyTabId) {
   const candidates = pickPeerReviewItems(items);
   if (candidates.length > 0) {
     try {
-      const statusMap = await queryPeerReviewStatuses(candidates, course);
+      const statusMap = await queryPeerReviewStatuses(candidates, course, userIdHint, proxyTabId);
       const stats = applyPeerReviewStatuses(items, statusMap);
       if (stats.queried === candidates.length) {
         console.log(`[MOOC Reminder] 互评状态查询：${candidates.length} 份待查，互评+自评已完成 ${stats.completed} 份`);
@@ -499,11 +541,14 @@ async function enrichAndReconcile(course, items) {
 
 const MESSAGE_HANDLERS = {
   // Content script proxies API results (page-context same-origin fetch)
-  async COURSE_API_DATA(msg) {
+  async COURSE_API_DATA(msg, sender) {
     if (!msg.course || !msg.rawData) return { success: false, error: 'Invalid payload' };
     try {
       const course = await resolveCourseForExtraction(msg.course);
-      const items = apiExtractHomework(msg.rawData, course);
+      const mergedRawData = msg.newExamRawData
+        ? mergeNewExamListIntoTermDto(msg.rawData, msg.newExamRawData)
+        : msg.rawData;
+      const items = apiExtractHomework(mergedRawData, course);
       if (items.length === 0) {
         // A successful API response can legitimately contain no assessable items.
         // It still proves the batch completed and must advance the sync timestamp.
@@ -511,7 +556,10 @@ const MESSAGE_HANDLERS = {
         console.log('[MOOC Reminder] COURSE_API_DATA: 0 items extracted for', course.courseId, '(courseName:', course.courseName || '?', 'rawData len:', (msg.rawData||'').length, ')');
         return { success: true, itemCount: 0 };
       }
-      const result = await enrichAndReconcile(course, items);
+      const proxyTabId = sender && sender.tab && Number.isInteger(sender.tab.id)
+        ? sender.tab.id
+        : null;
+      const result = await enrichAndReconcile(course, items, msg.userId, proxyTabId);
       await updateBadgeFromStorage();
       await chrome.storage.local.set({ [KEYS.LAST_SYNC]: new Date().toISOString() });
       console.log(`[MOOC Reminder] Course API data: ${items.length} items from ${course.courseId} (${course.courseName || ''})`);
@@ -552,7 +600,7 @@ const MESSAGE_HANDLERS = {
   // server-side React Flight data; main.js forwards the raw inline scripts here.
   // This is a fallback: it only adds items, and reconcile dedups them by UID with
   // anything the termDto RPC already returned.
-  async PAGE_RSC_DATA(msg) {
+  async PAGE_RSC_DATA(msg, sender) {
     if (!msg.course || typeof msg.text !== 'string') {
       return { success: false, error: 'Invalid payload' };
     }
@@ -581,8 +629,92 @@ const MESSAGE_HANDLERS = {
         }
       }
     });
-    const result = await MESSAGE_HANDLERS.COURSE_API_DATA({ course: msg.course, rawData });
+    const result = await MESSAGE_HANDLERS.COURSE_API_DATA(
+      { course: msg.course, rawData, userId: msg.userId },
+      sender
+    );
     return { ...result, found: true };
+  },
+
+  // SPOC exam list: the legacy card exposes .j-status, while the redesigned
+  // card exposes "有效提交次数" (e.g. 1/1). Both are explicit submission signals
+  // for DTOs that lack a usable usedTryCount. Only apply to matching exam rows;
+  // unknown/empty evidence is ignored.
+  async PAGE_SPOC_EXAMS(msg) {
+    const courseId = String(msg.courseId || '');
+    const exams = Array.isArray(msg.exams) ? msg.exams : [];
+    if (!courseId || exams.length === 0) return { success: false, error: 'Invalid payload' };
+    const autoDetect = normalizeSettings(await getUserSettings()).autoDetectEnabled;
+    // A SPOC page has two term ids: the route/shell term and the source-course
+    // term. Both can hold exams with the same title (课程内容 vs 老师新增内容),
+    // so accept a match on either. The content script sends both.
+    const wantedTerms = new Set(
+      [msg.termId, msg.routeTermId].map(v => (v == null ? '' : String(v))).filter(Boolean)
+    );
+    let updated = 0;
+    let classified = 0;
+    await mutateHomeworkItems(items => {
+      for (const exam of exams) {
+        if (!exam) continue;
+        const wantedTitle = normalizeIdentityText(exam.title);
+        if (!wantedTitle) continue;
+        const status = classifySpocExamStatus(
+          exam.statusText,
+          exam.buttonText,
+          exam.buttonDisabled,
+          exam.validSubmissionText
+        );
+        if (status == null) continue;
+        classified++;
+        for (const item of items) {
+          if (!item || item.type !== 'exam') continue;
+          if (String(item.courseId) !== courseId) continue;
+          if (wantedTerms.size > 0 && item.termId && !wantedTerms.has(String(item.termId))) continue;
+          if (normalizeIdentityText(item.title) !== wantedTitle) continue;
+          // New-format exam parts / API are authoritative; never overwrite their
+          // explicit boolean with a DOM read. DOM may update only its own value.
+          if (item.examSubmitted != null && item.examSubmittedSource !== 'spoc-dom') continue;
+          item.examSubmitted = status;
+          item.examSubmittedSource = 'spoc-dom';
+          item.lastUpdated = new Date().toISOString();
+          if (status) {
+            if (!item.manuallyCheckedOff) {
+              if (autoDetect) {
+                item.checkedOff = true;
+                item.autoDetectedCompleted = true;
+                item.status = 'completed';
+                item.completionReason = 'auto';
+              } else {
+                item.checkedOff = false;
+                item.autoDetectedCompleted = false;
+                item.status = 'unfinished';
+                item.completionReason = null;
+              }
+            }
+          } else if (!item.manuallyCheckedOff && !item.apiCompleted) {
+            item.checkedOff = false;
+            item.autoDetectedCompleted = false;
+            item.status = 'unfinished';
+            item.completionReason = null;
+          }
+          updated++;
+        }
+      }
+    });
+    if (updated > 0) await updateBadgeFromStorage();
+    console.log(
+      '[MOOC Reminder] PAGE_SPOC_EXAMS:',
+      exams.length,
+      'card(s) for',
+      courseId,
+      'from',
+      msg.pageUrl || '?',
+      '| classified:',
+      classified,
+      '| updated:',
+      updated
+    );
+    return { success: true, updated };
   },
 
   // Content script (main.js) persists SPOC real termId so background refreshes
@@ -1071,6 +1203,18 @@ function findUniqueHomeworkCandidate(items, newItem) {
   return matches.length === 1 ? matches[0].index : -1;
 }
 
+function preserveExamCompletion(existing, newItem, autoDetect) {
+  if (!existing || existing.examSubmitted !== true) return;
+  // 后续 payload（例如旧 DTO）不带 parts 级提交字段时沿用；明确返回 false 才允许回退
+  if (newItem.examSubmitted !== undefined) return;
+  newItem.examSubmitted = true;
+  if (!autoDetect || newItem.manuallyCheckedOff) return;
+  newItem.checkedOff = true;
+  newItem.autoDetectedCompleted = true;
+  newItem.status = 'completed';
+  if (!newItem.completionReason) newItem.completionReason = 'auto';
+}
+
 function preservePeerReviewCompletion(existing, newItem, autoDetect) {
   if (!existing || existing.peerReviewDone !== true) return;
   // 只在本次查询没有结果（undefined）时沿用；明确返回 false 表示允许回退为未完成
@@ -1140,6 +1284,7 @@ async function reconcileHomeworkData(course, newItems) {
           target.item.completionReason = 'manual';
         }
         if (extra.item.apiCompleted) target.item.apiCompleted = true;
+        if (extra.item.examSubmitted === true) target.item.examSubmitted = true;
         if (extra.item.firstSeen && (!target.item.firstSeen || extra.item.firstSeen < target.item.firstSeen)) {
           target.item.firstSeen = extra.item.firstSeen;
         }
@@ -1170,13 +1315,14 @@ async function reconcileHomeworkData(course, newItems) {
       newItem.lastUpdated = new Date().toISOString();
 
       // apiCompleted 标记保护：API 确认的完成状态不被 DOM 数据回退
-      if (existing.apiCompleted && !newItem.apiCompleted && !newItem.manuallyCheckedOff) {
+      if (existing.apiCompleted && !newItem.apiCompleted && !newItem.manuallyCheckedOff && newItem.examSubmitted !== false) {
         newItem.checkedOff = true;
         newItem.autoDetectedCompleted = true;
         if (!newItem.completionReason) newItem.completionReason = 'auto';
       }
 
       preservePeerReviewCompletion(existing, newItem, autoDetect);
+      preserveExamCompletion(existing, newItem, autoDetect);
 
       // 保留作业互评阶段：如果新爬取未检测到阶段，沿用已有值
       if (!newItem.hwPhase && existing.hwPhase) {
@@ -1206,6 +1352,7 @@ async function reconcileHomeworkData(course, newItems) {
         var oldUid = dupExisting.uid;
         var oldHwPhase = dupExisting.hwPhase;
         preservePeerReviewCompletion(dupExisting, newItem, autoDetect);
+        preserveExamCompletion(dupExisting, newItem, autoDetect);
         Object.assign(existingItems[dupIdx], newItem);
         // 保留互评阶段：新爬取未检测到时沿用旧值
         if (!existingItems[dupIdx].hwPhase && oldHwPhase) {
@@ -1225,7 +1372,7 @@ async function reconcileHomeworkData(course, newItems) {
           existingItems[dupIdx].checkedOff = true;
           existingItems[dupIdx].manuallyCheckedOff = true;
           existingItems[dupIdx].completionReason = 'manual';
-        } else if (wasCheckedOff || (autoDetect && newItem.autoDetectedCompleted)) {
+        } else if ((wasCheckedOff && newItem.examSubmitted !== false) || (autoDetect && newItem.autoDetectedCompleted)) {
           existingItems[dupIdx].checkedOff = true;
           existingItems[dupIdx].completionReason = (autoDetect && newItem.autoDetectedCompleted) ? 'auto' : oldCompletionReason;
         }
@@ -2514,9 +2661,20 @@ function apiExtractHomework(input, course) {
         var submitted = usedTryCount > 0 && (nType === 3 || nType === 6);
         // 互评中不算完成（等待评分），互评期结束后回到已提交则算完成
         var inPeerReview = apiDetectPhase(node) === 'peerreview';
-        var done = (score != null && totalScore != null && score > 0)
+        // 新版普通课程考试：平台自己的卡片判定优先看每个子卷的
+        // submitStatus / usedTryCount（不认顶层 status，见 exam-status.js）。
+        var examSubmitted = isExamNode ? resolveExamSubmission(node) : null;
+        // 旧版 SPOC 源课程的 inner test 用 userSubmitStatus 表示已提交；平台
+        // 卡片也是读这个字段显示「答案已成功提交」。新版 parts[] 优先。
+        if (isExamNode && examSubmitted == null) examSubmitted = resolveLegacyExamSubmission(node);
+        var legacyDone = (score != null && totalScore != null && score > 0)
                 || (submitted && !inPeerReview)
                 || apiHasCompletedText(node, 0);
+        // Old/SPOC exams without parts[] may still expose a reliable legacy
+        // completion signal (usedTryCount/score/text). Only ever promote true;
+        // false/unknown stays unset so DOM evidence can fill it in.
+        if (isExamNode && examSubmitted == null && legacyDone) examSubmitted = true;
+        var done = examSubmitted != null ? examSubmitted : legacyDone;
         var testId = nt2.id != null ? String(nt2.id) : (node.testId != null ? String(node.testId) : '');
         var enableEvaluation = node.enableEvaluation != null ? node.enableEvaluation : nt2.enableEvaluation;
         var scorePubStatus = parseInt(
@@ -2537,6 +2695,7 @@ function apiExtractHomework(input, course) {
           checkedOff: done, manuallyCheckedOff: false,
           autoDetectedCompleted: done, completionReason: done ? 'auto' : null,
           hwPhase: apiDetectPhase(node),
+          ...(examSubmitted != null ? { examSubmitted } : {}),
           enableEvaluation: Boolean(enableEvaluation),
           usedTryCount,
           scorePubStatus,
@@ -2578,38 +2737,12 @@ function apiExtractHomework(input, course) {
         // 内嵌 JSON 字符串（如 jsonContent, outline 等字段可能存为 JSON 文本）
         var embedded = apiCoerceJson(v);
         if (embedded && typeof embedded === 'object') {
-          console.log('[MOOC Reminder] apiExtractHomework: found embedded JSON in key "' + key + '" len=' + v.length);
           visit(embedded, nextChapter, nextLesson);
         }
       }
     }
   }
   visit(data, '', '');
-  console.log('[MOOC Reminder] apiExtractHomework: visited', visited, 'nodes, found', out.length, 'candidate items for', course.courseId, course.courseName || '');
-  if (out.length === 0) {
-    // 诊断：输出数据中的关键字段帮助定位
-    var topKeys = data ? Object.keys(data) : [];
-    console.log('[MOOC Reminder] apiExtractHomework: top-level keys:', topKeys);
-    var resultObj = data && data.result;
-    if (resultObj && typeof resultObj === 'object') {
-      console.log('[MOOC Reminder] apiExtractHomework: result keys:', Object.keys(resultObj));
-      // 遍历 result 所有直接子级，找出哪个有 chapters/lessons/units/homework 相关结构
-      for (var rk in resultObj) {
-        if (Object.prototype.hasOwnProperty.call(resultObj, rk) && typeof resultObj[rk] === 'object' && resultObj[rk] !== null) {
-          var subKeys = Object.keys(resultObj[rk]).slice(0, 15);
-          console.log('[MOOC Reminder] result.' + rk + ' keys:', subKeys);
-        }
-      }
-    } else if (data && typeof data === 'object') {
-      // result 不在顶层，遍历 data 所有直接子级
-      for (var dk in data) {
-        if (Object.prototype.hasOwnProperty.call(data, dk) && typeof data[dk] === 'object' && data[dk] !== null) {
-          subKeys = Object.keys(data[dk]).slice(0, 15);
-          console.log('[MOOC Reminder] data.' + dk + ' keys:', subKeys);
-        }
-      }
-    }
-  }
   // 去重：名字几乎相同且共前缀的噪音项（如 "期末测试题" vs "期末测试"）。
   //
   // 只能在**同一个 chapter + lesson 容器内**合并。2026-10 智慧慕课
@@ -2651,7 +2784,7 @@ function apiExtractHomework(input, course) {
 
   if (nearMisses.length > 0) {
     // Deliberately actionable: when a course looks like it is missing items, this
-    // line names the contentType the gate rejected. See CLAUDE.md「抓不到/抓不全条目」.
+    // line names the contentType the gate rejected. See .dsh/agents/troubleshooting.md.
     console.log('[MOOC Reminder] apiExtractHomework: ' + nearMisses.length +
       ' 个节点有名字+截止/分数但被类型门槛拦下（若某课程条目缺失，先看这里）:', JSON.stringify(nearMisses));
   }
@@ -2667,7 +2800,6 @@ async function getCsrfKey() {
     try {
       const cookie = await chrome.cookies.get({ url: ICOURSE_ORIGIN + '/', name: name });
       if (cookie && cookie.value) {
-        console.log('[MOOC Reminder] Found CSRF cookie:', name);
         return cookie.value;
       }
     } catch {

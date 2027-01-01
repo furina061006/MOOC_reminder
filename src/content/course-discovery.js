@@ -103,9 +103,6 @@
         chrome.runtime.sendMessage({ type: 'COURSE_LINKS', courses: found });
         var spocCount = found.filter(function(c){ return c.courseType === 'spoc'; }).length;
         console.log('[MOOC Reminder] Discovered', found.length, 'course link(s), SPOC:', spocCount);
-        if (spocCount > 0) {
-          console.log('[MOOC Reminder] SPOC courses:', found.filter(function(c){ return c.courseType === 'spoc'; }).map(function(c){ return c.courseId + ' (' + c.courseName + ')'; }));
-        }
       } catch { /* SW asleep / context gone — fine, retried next load */ }
     }
   }

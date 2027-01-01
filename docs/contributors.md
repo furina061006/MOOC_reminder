@@ -6,6 +6,7 @@
 
 - [@furina061006](https://github.com/furina061006) — 项目发起人，核心开发
 - [@puresky271](https://github.com/puresky271) — 桌面通知、设置页面、日历导出、SVG 图标、全课程追踪、CI/CD、测试
+- [@DIM0x](https://github.com/DIM0x) — 互评完成状态自动检测（MocEvaluateBean DWR）
 
 ## 近期合并的 Pull Request
 
@@ -16,6 +17,7 @@
 | #11 | puresky271 | 设置页面：检查间隔、提醒阈值、免打扰、每日汇总 |
 | calendar-digest | puresky271 | 日历导出 `.ics`、手动添加作业、稍后提醒、课程静音、清除已完成 |
 | refactor/design-system-icons | puresky271 | 内联 SVG 图标系统，CSS 设计令牌重构 |
+| #17 | DIM0x | 互评完成状态自动检测（MocEvaluateBean DWR） |
 
 ## 怎么参与
 
@@ -25,4 +27,4 @@
 
 ## 关于 AI
 
-> 本插件 99.99% 的代码贡献依靠 Vibe Coding（Claude Code / deepseek harness + DeepSeek API）。
+> 本插件 99.99% 的代码贡献依靠 Vibe Coding（Claude Code / DeepSeek Harness + DeepSeek API）。

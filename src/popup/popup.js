@@ -126,8 +126,6 @@ function initDomRefs() {
 // ─── Initialization ────────────────────────────────────
 
 async function init() {
-  console.log('[Popup] init start');
-
   // ═══ STEP 0: Validate & auto-repair corrupted storage ═══
   // Runs BEFORE anything else. Bypasses background SW entirely.
   // If stale corrupt data exists, auto-clear it so render won't crash.
@@ -143,13 +141,11 @@ async function init() {
     console.error('[Popup] render crashed:', e.message, e.stack);
     safeSetBody('<div class="empty-state"><div class="empty-icon">'+wIcon('alert-triangle',44,'#dc3545')+'</div><p class="empty-title">渲染失败</p><p class="empty-desc">'+escapeHtml(String(e.message))+'</p></div>');
   }
-  console.log('[Popup] init done, items:', state.items.length, 'courses:', state.courses.length);
   window.__popup_ok = true;
   try { document.body.classList.add('loaded'); } catch {}
 
   // 首次打开无数据，刷新两次：第一次不计结果，第二次拿结果
   if (state.allItems.length === 0) {
-    console.log('[Popup] No items, double-refreshing...');
     try {
       if (dom.refreshBtn) dom.refreshBtn.classList.add('spinning');
       for (var a2 = 0; a2 < 3; a2++) {
@@ -194,7 +190,6 @@ async function init() {
 // ─── Storage Self-Repair ────────────────────────────────
 
 async function validateAndAutoRepair() {
-  console.log('[Popup] validateAndAutoRepair start');
   try {
     var raw = await chrome.storage.local.get(['homework_items', 'courses']);
     var items   = raw.homework_items;
@@ -262,8 +257,6 @@ async function validateAndAutoRepair() {
       });
       console.log('[Popup] AUTO-REPAIR: done. Proceeding with clean state.');
       // Don't reload — continue rendering empty state naturally
-    } else {
-      console.log('[Popup] Storage validation passed');
     }
   } catch (e) {
     console.error('[Popup] validateAndAutoRepair error:', e.message);
@@ -339,7 +332,6 @@ async function sendMessageSafe(msg) {
 }
 
 async function loadData() {
-  console.log('[Popup] loadData start');
   // Reset to safe defaults before attempting load
   state.allItems = [];
   state.courses = [];
@@ -348,7 +340,6 @@ async function loadData() {
   state.items = [];
 
   var response = await sendMessageSafe({ type: 'GET_HOMEWORK' });
-  console.log('[Popup] GET_HOMEWORK response:', response ? 'received' : 'empty');
 
   if (response && typeof response === 'object') {
     state.allItems = Array.isArray(response.allItems) ? response.allItems.filter(Boolean) : [];
@@ -359,7 +350,6 @@ async function loadData() {
   }
 
   try { applyFilter(); } catch(e) { console.error('[Popup] applyFilter:', e.message); }
-  console.log('[Popup] loadData done, allItems:', state.allItems.length);
 }
 
 function applyFilter() {
@@ -450,8 +440,6 @@ function renderDiagnostics() {
 
 
 function render() {
-  console.log('[Popup] render start');
-
   const list  = dom.homeworkList;
   const empty = dom.emptyState;
 
@@ -746,8 +734,9 @@ function createHomeworkItem(item) {
   autoEl.style.fontSize = '10px';
   var inPeerReview = item.type === 'homework' && item.hwPhase === 'peerreview';
   var peerReviewKnown = inPeerReview && typeof item.peerReviewDone === 'boolean';
-  if ((inPeerReview && !peerReviewKnown) || item.type === 'exam') {
-    // 互评状态未知 / 考试：无法可靠自动检测 → 标记为手动确认
+  var examKnown = item.type === 'exam' && typeof item.examSubmitted === 'boolean';
+  if ((inPeerReview && !peerReviewKnown) || (item.type === 'exam' && !examKnown)) {
+    // 互评状态未知 / 考试状态未知：无法可靠自动检测 → 标记为手动确认
     autoEl.textContent = '手动确认';
     autoEl.style.background = '#ffeaa7';
     autoEl.style.color = '#6c5200';
@@ -869,7 +858,6 @@ function sleepPopup(ms) { return new Promise(function(r) { setTimeout(r, ms); })
 let lastRefreshSuccess = 0; // 上次刷新成功的时间戳
 
 async function handleRefresh() {
-  console.log('[Popup] handleRefresh');
   try { if (dom.refreshBtn) dom.refreshBtn.classList.add('spinning'); } catch {}
 
   try {
@@ -1048,8 +1036,7 @@ async function handleResetData() {
   }
 
   try {
-    const response = await chrome.runtime.sendMessage({ type: 'RESET_DATA' });
-    console.log('[Popup] RESET_DATA response:', response);
+    await chrome.runtime.sendMessage({ type: 'RESET_DATA' });
 
     state.allItems = [];
     state.courses = [];
@@ -1157,7 +1144,6 @@ function showToast(message) {
 
 // ─── Boot ──────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', function() {
-  console.log('[Popup] DOMContentLoaded');
   init().catch(function(e) {
     console.error('[Popup] FATAL:', e.message, e.stack);
     safeSetBody('<div class="empty-state"><div class="empty-icon">' + wIcon('alert-triangle', 44, '#dc3545') + '</div><p class="empty-title">插件加载失败</p><p class="empty-desc">' + escapeHtml(String(e.message)) + '</p><p style="margin-top:12px;"><button id="fatal-clear-btn" class="btn btn-primary btn-danger">清除缓存</button></p></div>');

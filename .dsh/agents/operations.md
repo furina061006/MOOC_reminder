@@ -51,9 +51,10 @@ badge-refresh alarm（12h）→ checkForUpdates()
 - 首次仍需登录 icourse163.org 并至少载入过一门课程以保存课程路由；之后无现成课程标签页时会短暂创建非激活代理页，登录失效或页面无法加载时会在 90 秒后失败并清理
 - 网页 DOM/API 改版可能导致选择器/端点失效
 - 不支持跨设备同步 (chrome.storage.local 是设备本地)
-- 互评完成依赖页面内部 DWR 接口；接口改版、登录态异常或读不到用户 id 时退回「手动确认」
+- 互评完成依赖页面内部 DWR 接口；接口改版、登录态异常或内容脚本/Cookie/页面 HTML 都读不到用户 id 时退回「手动确认」
+- 新版普通课程考试的自动检测依赖页面内联 Flight 数据中的 `parts[].submitStatus` / `usedTryCount`；旧版/SPOC 考试可由 `getLastLearnedMocTermDto` 内层 test 的 `userSubmitStatus`、`getNewExamList.rpc` 的 `usedTryCount`（API）或考试卡片 `.j-status` / 「有效提交次数」> 0（DOM）判定；都缺时退回「手动确认」
 - `NTESSTUDYSI` 是 HttpOnly cookie，需 chrome.cookies API 读取
-- 依赖 CSRF 的 termDto RPC 需由 content script 发起同源 XHR；互评状态 DWR 按显式 `(testId, userId)` 查询，由 SW 直接 `fetch`，且必须显式带 `Origin: https://www.icourse163.org`（扩展默认 Origin 会被 403）
+- 依赖 CSRF 的 termDto RPC 需由 content script 发起同源 XHR；互评状态 DWR 按显式 `(testId, userId)` 查询，userId 可由 content script 随消息上报（最可靠），否则取 Cookie 或课程页 HTML；由 SW 直接 `fetch`，且必须显式带 `Origin: https://www.icourse163.org`（扩展默认 Origin 会被 403）
 - SPOC 页面 `getOpenHomeworkInfo.rpc` 不可用，缺少 submitStatus 补充字段
 - **同一 `courseId` 的 SPOC 与普通 MOOC 无法并存**：`courses` 以 `courseId` 为唯一键，两者会碰撞，目前规则是 SPOC 优先（不变量 11）。若用户同时选修同名 MOOC 与 SPOC，只能看到一个课程分组
 - **SPOC 课程需要至少打开过一次学习页**，才能把真实路由 URL 冻结进 `course.pageUrl`；否则旧的 SPOC 条目只能退回用 `courseType` + 抓取 termId 拼 URL（前缀对，`?tid=` 是 API id）。从旧版本升级后请打开一次 SPOC 课程页
@@ -127,11 +128,13 @@ npx web-ext run --source-dir . --target chromium
 #    同时把 changelog 的「## 未发布」改成「## {version}（{date}）」
 # 2. 在 dsh 上提交 release: {version}，然后合并 dsh → main（需用户许可，见文首约定）
 # 3. 在 main 上打同版本 tag，并把「分支 + tag」一起推 —— 推 tag 这一步才触发发版
-git tag -a v1.0.1 -m "MOOC Reminder 1.0.1"
-git push origin main v1.0.1        # 显式带上 tag；裸 git push 只推分支
+git tag -a v1.3.0 -m "MOOC Reminder 1.3.0"
+git push origin main v1.3.0        # 显式带上 tag；裸 git push 只推分支
+# 本机 SSH 被 GitHub 拒绝时，用 HTTPS + 凭据助手：
+# git push https://github.com/furina061006/MOOC_reminder.git main v1.3.0
 
 # 4. 推完立刻自检：远端确实有 tag（空输出 = 没推上去）
-git ls-remote --tags origin | grep v1.0.1
+git ls-remote --tags origin | grep v1.3.0
 ```
 
 **2026-10-19 的教训：`git push` 不会推 tag。** v1.2.0 的 tag 10-16 就在本地建好了，但当时只
@@ -143,8 +146,9 @@ git ls-remote --tags origin | grep v1.0.1
 
 **发版后核对，别只看 Actions 的 run 状态**：
 
-- `git ls-remote --tags origin | grep v1.2.0` —— 远端 tag；
-- `gh release view v1.2.0` 或 Release 页面 —— 附件 `mooc-reminder-v1.2.0.zip` 在不在；
+- `git ls-remote --tags origin | grep v1.3.0` —— 远端 tag；
+- `gh release view v1.3.0` 或 Release 页面 —— 附件 `mooc-reminder-v1.3.0.zip` 在不在；没有 `gh` 时可用
+  `curl -sSf https://api.github.com/repos/furina061006/MOOC_reminder/releases/tags/v1.3.0` 查询 Release；
 - 2026-10-19 当天 GitHub Actions 处于 `degraded_performance`，发版 workflow 的 run 在 API 里
   一直显示 `queued`、job 没有 runner，但 Release 其实在推 tag 后 33 秒就建好了（附件已上传）。
   **run 状态会骗人，Release 不会**；
@@ -162,7 +166,8 @@ workflow 也只比对 tag 与 manifest —— 漏改 `package.json` 不会报错
 
 **tag 用 annotated（`git tag -a`）**，与既有的 `v1.1.0` 保持一致（`git cat-file -t v1.1.0` → `tag`）。
 tag 必须打在 **main 上那个含该版本号的提交**上，所以顺序只能是「改版本 → 合 main → 在 main 上打 tag」；
-打完之后这一版就不要再往 main 加提交（要改就删 tag 重打，见下）。
+打完 tag 后这一版的代码和版本号不要再改（要改就删 tag 重打，见下）。发布结果只补写
+`.dsh/logs/` 记录，不改变 tag 与发布包（1.2.2 的 `e6a03fd` 是先例）。
 
 发版 workflow 失败时（tag 已推上去）：修好 → 提交 → 合 main → **删掉旧 tag 再重打**，同一个版本号不要发第二次：
 
