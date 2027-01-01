@@ -2351,6 +2351,46 @@ test('PAGE_SPOC_EXAMS marks a source-term SPOC exam submitted and survives DTO r
   assert.equal(exam.completionReason, 'auto');
 });
 
+test('PAGE_SPOC_EXAMS matches the route term and reads 有效提交次数 on the new card', async () => {
+  const course = {
+    courseId: 'NEU-1486374162', termId: '1488279445', activeTermId: '1488001444',
+    courseName: '模拟电子技术基础', schoolName: '东北大学', courseType: 'spoc'
+  };
+  seedCourses([course]);
+  h.storageData.set('homework_items', [{
+    uid: 'NEU-1486374162_tid1488279445_ch1253331006_le_hw1259077203',
+    courseId: course.courseId, termId: '1488279445', courseType: 'spoc',
+    title: '期中考试', type: 'exam', deadline: '2026-11-05T21:59:00+08:00',
+    checkedOff: false, manuallyCheckedOff: false, usedTryCount: 0,
+    score: 56, scorePubStatus: 2, testId: '', examId: '1233693854',
+    status: 'unfinished'
+  }]);
+
+  const res = await sendMessage({
+    type: 'PAGE_SPOC_EXAMS',
+    courseId: course.courseId,
+    // Real SPOC page: source/real term is 1488001444 while the route shell is
+    // 1488279445. The stored item is keyed on the route term.
+    termId: '1488001444',
+    routeTermId: '1488279445',
+    exams: [{
+      title: '期中考试',
+      statusText: '',
+      buttonText: '进入考试',
+      buttonDisabled: false,
+      validSubmissionText: '有效提交次数：1/1'
+    }]
+  }, { tab: { id: 87 } });
+  assert.equal(res.success, true);
+
+  const exam = storedItems().find(i => i.title === '期中考试');
+  assert.equal(exam.examSubmitted, true);
+  assert.equal(exam.examSubmittedSource, 'spoc-dom');
+  assert.equal(exam.checkedOff, true);
+  assert.equal(exam.autoDetectedCompleted, true);
+  assert.equal(exam.status, 'completed');
+});
+
 test('次级去重分支同样保留已确认的互评完成状态', async () => {
   const course = seedPeerReviewCourse();
   h.storageData.set('homework_items', [{

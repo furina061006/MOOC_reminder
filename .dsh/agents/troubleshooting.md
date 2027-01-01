@@ -129,10 +129,14 @@ Flight 的 `outline.exams[]`（短标题、UID 无章节上下文）。平台 `e
 - 字段齐全但 `peerReviewDone` 缺失时，看 SW Console 是否出现 `互评状态查询跳过：无法解析 userId`。新版学习页的 userId 由 content script 随 `COURSE_API_DATA` 上报；**重载扩展后必须刷新课程页**，已有标签页里的旧 content script 不会自动更新；
 - 用页面上的 `webUser.id` 直接请求 DWR 若返回 `stepEvaluated:true, stepSelfEvaluated:true`，说明查询参数与登录态正常，问题只在 userId 解析，而不是筛选条件。
 
-**旧版 SPOC 考试**：大学物理（二）等页面的「慕课期末考试」要在「源课程内容」旧卡片里有明确的
-`.j-status`（如「答案已成功提交！请耐心等待成绩公布」）才会自动完成；DTO 里 `score` 是总分、`usedTryCount: 0`
-时不能靠 API 判定。若卡片没有明确状态、或页面已经换成不含 `.u-quizHwListItem .u-examInfoItem` 的新版结构，
-仍应保持「手动确认」。重载扩展后同样需要刷新课程页，让新的 content script 上报一次 DOM 状态。
+**SPOC 考试**：大学物理（二）等页面的「慕课期末考试」要在「源课程内容」旧卡片里有明确的
+`.j-status`（如「答案已成功提交！请耐心等待成绩公布」）；模拟电子技术基础这类新版卡片则看
+「有效提交次数」（如 `1/1`，> 0 即已提交）。DTO 里 `score` 是总分、`usedTryCount: 0` 时不能靠 API 判定。
+旧版源课程卡片不一定有 `.u-examInfoItem`（2027-01-01 真实页面就没有），不要拿它当门槛；`.fIbzU` 是
+CSS module 哈希类，代码另有「数字考试 id + 有效提交次数」兜底。若卡片确实没有明确状态（例如源课程
+「期末测试」既无 `.j-status` 也无有效提交次数），仍应保持「手动确认」。重载扩展后同样需要刷新课程页，
+让新的 content script 上报一次 DOM 状态；可对比 `homework_items` 里的 `examSubmitted`、
+`examSubmittedSource` 与 SW Console 的 `PAGE_SPOC_EXAMS` 日志。
 
 ### 只抓到几条，而且名字很通用（「本周作业」这类）
 

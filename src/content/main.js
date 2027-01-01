@@ -87,32 +87,105 @@
     return '';
   }
 
+  function spocText(node) {
+    return node ? String(node.textContent || '').replace(/\s+/g, ' ').trim() : '';
+  }
+
+  function readSpocCardTitle(card) {
+    // 课程页当前结构：新版卡 .fBcjZ，旧版卡 h4.j-name。两者都不在时从卡片
+    // 文本首段兜底，避免因为平台改了 CSS module 的哈希类名就整条丢失。
+    var selectors = ['.fBcjZ', '.j-name', '.tname', 'h1', 'h2', 'h3', 'h4'];
+    for (var i = 0; i < selectors.length; i++) {
+      var el = card.querySelector(selectors[i]);
+      var text = spocText(el);
+      if (text) return text;
+    }
+    var cardText = spocText(card);
+    var m = /^(.*?)\s*(?:提交截止时间|考试说明|总分)/.exec(cardText);
+    return m && m[1] ? m[1].trim() : '';
+  }
+
+  function readSpocCardStatusText(card) {
+    var nodes = card.querySelectorAll('.j-status');
+    var parts = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var text = spocText(nodes[i]);
+      if (text && parts.indexOf(text) === -1) parts.push(text);
+    }
+    return parts.join(' ');
+  }
+
+  function readSpocCardValidSubmissionText(card) {
+    var m = /有效提交次数\s*[:：]?\s*\d+(?:\s*\/\s*\d+)?/.exec(spocText(card));
+    return m ? m[0] : '';
+  }
+
+  function readSpocCardButton(card) {
+    // 旧版 .j-examBtn；新版 Ant Design 的 .ant-btn。没有按钮的折叠卡也允许，
+    // 只靠 .j-status / 有效提交次数 判定。
+    var btn = card.querySelector('.j-examBtn')
+      || card.querySelector('.ant-btn')
+      || card.querySelector('button');
+    if (!btn) return { text: '', disabled: false };
+    var disabled = false;
+    try {
+      disabled = btn.disabled === true
+        || btn.hasAttribute('disabled')
+        || btn.classList.contains('u-btn-disabled')
+        || btn.classList.contains('ant-btn-disabled')
+        || btn.getAttribute('aria-disabled') === 'true';
+    } catch { /* ignore */ }
+    return { text: spocText(btn), disabled: disabled };
+  }
+
   /**
-   * SPOC 旧版考试列表（源课程内容）把提交状态直接写在 .j-status 里。
-   * 读取原始文本并交给 SW 做纯函数分类，避免在 content script 里复制规则。
-   * 只读 .u-examInfoItem 卡片，避免把新版空考试卡或作业误当考试。
+   * SPOC 考试列表的提交证据有两种：
+   *   - 旧版/源课程卡片：.j-status 的「答案已成功提交…」；
+   *   - 新版卡片（2026-10 改版）：.hxSoQ 里的「有效提交次数：1/1」。
+   *
+   * 两种结构都没有 .u-examInfoItem（真实页面的旧版源课程卡片也没有），所以
+   * 不能再用它做门槛。只提取卡片级原始证据，判定规则留在 SW 的纯函数里。
+   * 新版卡片的 .fIbzU 是 CSS module 哈希类，改版可能变化：另外按「数字考试 id
+   * + 有效提交次数」扫描一次，作为类名变化时的兜底。
    */
   function readSpocExamStatuses() {
     var exams = [];
     var seen = {};
+    var seenCards = [];
+
+    function addCard(card) {
+      if (!card || seenCards.indexOf(card) >= 0) return;
+      seenCards.push(card);
+      var title = readSpocCardTitle(card);
+      if (!title) return;
+      var statusText = readSpocCardStatusText(card);
+      var validSubmissionText = readSpocCardValidSubmissionText(card);
+      var button = readSpocCardButton(card);
+      var key = [title, statusText, button.text, button.disabled, validSubmissionText].join('|');
+      if (seen[key]) return;
+      seen[key] = true;
+      exams.push({
+        title: title,
+        statusText: statusText,
+        buttonText: button.text,
+        buttonDisabled: button.disabled,
+        validSubmissionText: validSubmissionText
+      });
+    }
+
     try {
-      var cards = document.querySelectorAll('.u-quizHwListItem');
-      for (var i = 0; i < cards.length; i++) {
-        var card = cards[i];
-        var info = card.querySelector('.u-examInfoItem');
-        if (!info) continue;
-        var titleEl = info.querySelector('.j-name.tname') || info.querySelector('.tname') || card.querySelector('.j-name');
-        var title = titleEl ? String(titleEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
-        if (!title) continue;
-        var statusEl = info.querySelector('.j-status') || card.querySelector('.j-status');
-        var btn = info.querySelector('.j-examBtn') || card.querySelector('.j-examBtn');
-        var statusText = statusEl ? String(statusEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
-        var buttonText = btn ? String(btn.textContent || '').replace(/\s+/g, ' ').trim() : '';
-        var buttonDisabled = !!(btn && (btn.classList.contains('u-btn-disabled') || btn.disabled === true || btn.getAttribute('aria-disabled') === 'true'));
-        var key = [title, statusText, buttonText, buttonDisabled].join('|');
-        if (seen[key]) continue;
-        seen[key] = true;
-        exams.push({ title: title, statusText: statusText, buttonText: buttonText, buttonDisabled: buttonDisabled });
+      var legacyCards = document.querySelectorAll('.u-quizHwListItem');
+      for (var i = 0; i < legacyCards.length; i++) addCard(legacyCards[i]);
+
+      var newCards = document.querySelectorAll('.fIbzU');
+      for (var j = 0; j < newCards.length; j++) addCard(newCards[j]);
+
+      var idCards = document.querySelectorAll('[id]');
+      for (var k = 0; k < idCards.length; k++) {
+        var card = idCards[k];
+        if (!/^\d+$/.test(card.id || '')) continue;
+        if (spocText(card).indexOf('有效提交次数') === -1) continue;
+        addCard(card);
       }
     } catch { /* ignore */ }
     return exams;
@@ -129,7 +202,10 @@
       await chrome.runtime.sendMessage({
         type: 'PAGE_SPOC_EXAMS',
         courseId: meta.courseId,
+        // SPOC 页面同时有路由 term（老师/新版考试）和真实 term（源课程内容）。
+        // 两个 term 下都可能出现同名考试，必须一起交给 SW 才能都匹配到条目。
         termId: realTid || '',
+        routeTermId: meta.termId || '',
         exams: exams
       });
       return true;

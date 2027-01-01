@@ -131,19 +131,25 @@ scriptSessionId=${scriptSessionId}
 - **只有 `stepEvaluated === true && stepSelfEvaluated === true` 才算互评+自评完成**；异常回调、缺字段、解析失败一律按「未知」处理，不抑制提醒。
 - 该接口按显式 `(testId, userId)` 查询，不依赖 Referer/UA；但 **DWR 校验 `Origin`**：扩展上下文默认发出的 `Origin: chrome-extension://…` 会被 403 拒绝，SW 必须显式设置 `Origin: https://www.icourse163.org`（与 `apiFetchRpcTermDto`/`apiFetchDwrTermDto` 一致）。`host_permissions` 已含 icourse163，因此 **SW 直接 `fetch`**（并发上限 4、超时 15 秒，复用 `withTimeout`），不需要经过内容脚本代理；userId 缺失时 SW 也直接抓取课程页 HTML。2026-12-27 已在真实 Edge 扩展环境实测：不带 Origin 返回 403，带 Origin 返回 200 及 `stepEvaluated:true, stepSelfEvaluated:true`。
 
-### 旧版 SPOC 考试状态: 页面 `.j-status`
+### SPOC 考试状态: 页面 `.j-status` 与「有效提交次数」
 
-旧版 SPOC（大学物理（二）等）的「源课程内容」考试列表是服务端渲染的：
+旧版 SPOC（大学物理（二）等）的「源课程内容」考试列表是服务端渲染的；2026-10 改版后的考试卡片（模拟电子技术基础等）改成「有效提交次数」行：
 
 ```
-.u-quizHwListItem
-  .u-examInfoItem
-    .j-name.tname     → 子考试名（如「慕课期末考试」）
-    .j-examBtn        → 进入考试（提交后带 u-btn-disabled）
-    .j-status         → 答案已成功提交！请耐心等待成绩公布
+旧版（.u-examInfoItem 不一定存在）:
+.u-quizHwListItem.eaxmListItem
+  h4.j-name           → 子考试名（如「慕课期末考试」「期末测试」）
+  .j-examBtn          → 进入考试（提交后带 u-btn-disabled；折叠时可能没有）
+  .j-status           → 答案已成功提交！请耐心等待成绩公布
+
+新版（#j-new-exam-card 下的数字 id 卡片；.fIbzU 是哈希类）:
+.fIbzU#1253331006
+  .fBcjZ              → 「期中考试」
+  .r77A_              → 「评分阶段」（不是提交证据）
+  .hxSoQ              → 「有效提交次数：1/1」
 ```
 
-主 DTO 的该考试节点可能 `usedTryCount: 0`、`totalScore: null`，只有总分（`score: 40`）不能当作已提交。页面状态是这类源课程考试的唯一明确来源；content script 读取后由 SW 的 `classifySpocExamStatus()` 分类并写入 `examSubmitted`（`examSubmittedSource: 'spoc-dom'`）。DOM 状态不覆盖 API/parts 已经给出的明确 `examSubmitted`。
+主 DTO 的该考试节点可能 `usedTryCount: 0`、`totalScore: null`，只有总分（`score: 40` 或 `score: 56`）不能当作已提交。页面上的 `.j-status` 或「有效提交次数」> 0 是这类考试最明确的来源，由 SW 的 `classifySpocExamStatus()` 分类并写入 `examSubmitted`（`examSubmittedSource: 'spoc-dom'`）；`有效提交次数：0` 明确判未提交。DOM 状态不覆盖 API/parts 已经给出的明确 `examSubmitted`。SPOC 页面同时有路由 term 与源课程真实 term，两个 term 下可能有同名考试，`PAGE_SPOC_EXAMS` 会同时上报 `termId` 与 `routeTermId`。
 
 ### 端点可用性矩阵
 

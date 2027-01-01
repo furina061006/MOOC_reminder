@@ -27,7 +27,7 @@
 |---|---|---|
 | quiz (type:2) | `userScore > 0` | 完成 |
 | 旧版/SPOC 考试（无 parts 级信号） | `usedTryCount > 0`，或 `userScore > 0` 且 `totalScore` 已知 | 完成；写 `examSubmitted: true`，标签「自动检测」 |
-| 旧版 SPOC 考试（DTO 无 `usedTryCount`） | 页面 `.j-status` 明确「已成功提交」等 | 完成；`examSubmitted: true`、`examSubmittedSource: 'spoc-dom'`，标签「自动检测」 |
+| 旧版/新版 SPOC 考试（DTO 无 `usedTryCount`） | 页面 `.j-status` 明确「已成功提交」等，或卡片「有效提交次数」> 0 | 完成；`examSubmitted: true`、`examSubmittedSource: 'spoc-dom'`，标签「自动检测」 |
 | 旧版/SPOC 考试 | 只有总分/无明确信号，且页面也无明确状态 | 提交状态未知，保持「手动确认」 |
 | 显式考试（`taskType`/`nodeType`/`examId`）且有 `parts[]` | 每个子卷 `submitStatus >= 2`（缺失时看 `usedTryCount > 0`） | 所有子卷都明确已提交才完成；缺任一信号 → 未知，保持「手动确认」 |
 | homework 无互评 | `usedTryCount > 0` | 完成 |
@@ -86,21 +86,33 @@ function apiDetectPhase(node) {
 
 **限制**：DWR 是平台页面内部接口，改版可能失效；失效时只是退回原来的「手动确认」行为，不会误标完成。
 
-### 旧版 SPOC 考试 DOM 状态
+### 旧版/新版 SPOC 考试 DOM 状态
 
-旧版 SPOC（如大学物理（二）的「源课程内容」）把考试提交状态直接写在页面卡片上；主 DTO 的考试节点可能没有 `usedTryCount`，不能只靠 API：
+旧版 SPOC（如大学物理（二）的「源课程内容」）把考试提交状态直接写在页面卡片上；2026-10 改版后的考试卡片（如模拟电子技术基础）则用「有效提交次数」和「查看答卷」链接。主 DTO 的考试节点可能没有 `usedTryCount`，不能只靠 API。
+
+旧版源课程卡片（`.u-examInfoItem` **不一定存在**，不能做门槛）：
 
 ```
-.u-quizHwListItem
-  .u-examInfoItem
-    h4.j-name.tname        → 「慕课期末考试」
-    a.j-examBtn            → 进入考试 / u-btn-disabled
-    .j-status              → 「答案已成功提交！请耐心等待成绩公布」
+.u-quizHwListItem.eaxmListItem
+  h4.j-name                → 「期末测试」
+  a.j-examBtn              → 进入考试 / u-btn-disabled（折叠时可能没有）
+  .j-status                → 「答案已成功提交！请耐心等待成绩公布」（可能没有）
 ```
 
-- content script 只在 SPOC 页面读取这些卡片，发送 `PAGE_SPOC_EXAMS {courseId, termId, exams[]}`；`termId` 取 `data-mooc-real-termid`（源课程 term），不是路由 `?tid=`。
-- SW 用纯函数 `classifySpocExamStatus(statusText, buttonText, buttonDisabled)` 分类：明确「已成功提交/已提交/已完成/查看成绩」→ true；明确未提交/未开始 → false；只有禁用的「进入考试」等不足以判定 → null。
-- 只更新 `type: 'exam'` 且 courseId/title/termId 匹配的条目；写 `examSubmitted` + `examSubmittedSource: 'spoc-dom'`。已被 API/parts 明确写入过的 `examSubmitted` 不被 DOM 覆盖。
+新版卡片（`.fIbzU` 是 CSS module 哈希类，可能随改版变化；当前页面为 `#j-new-exam-card` 下数字 id 的卡片）：
+
+```
+#j-new-exam-card
+  .fIbzU#1253331006
+    .fBcjZ                 → 「期中考试」
+    .r77A_                 → 「评分阶段」（阶段，不是提交证据）
+    .hxSoQ                 → 「有效提交次数：1/1」
+```
+
+- content script 只在 SPOC 页面读取两类卡片，发送 `PAGE_SPOC_EXAMS {courseId, termId, routeTermId, exams[]}`；`termId` 取 `data-mooc-real-termid`（源课程 term），`routeTermId` 取地址栏 `?tid=`（老师/新版考试所在 term）。**两个 term 都可能存同名考试，SW 必须两个都匹配**。
+- 新版卡片按 `.fIbzU` 读取；若哈希类名变了，再按「数字考试 id + 卡片文本含 `有效提交次数`」兜底扫描。旧版卡片不再要求 `.u-examInfoItem`。
+- SW 用纯函数 `classifySpocExamStatus(statusText, buttonText, buttonDisabled, validSubmissionText)` 分类：`.j-status` 明确「已成功提交/已提交/已完成/查看成绩」或「有效提交次数」> 0 → true；明确未提交/未开始或 `有效提交次数：0` → false；只有禁用的「进入考试」等不足以判定 → null。正向证据优先于过期的负向文案。
+- 只更新 `type: 'exam'` 且 courseId/title/termId 匹配（源 term 或路由 term 任一）的条目；写 `examSubmitted` + `examSubmittedSource: 'spoc-dom'`。已被 API/parts 明确写入过的 `examSubmitted` 不被 DOM 覆盖。
 - 页面加载后、批量 API 返回后各上报一次，并在加载 3 秒后重试一次（等待后台刷新创建条目）。DOM 明确完成后，后续旧 DTO 没有 `examSubmitted` 时由 `preserveExamCompletion` 保留。
 
 ### Popup 标签

@@ -594,27 +594,40 @@ const MESSAGE_HANDLERS = {
     return { ...result, found: true };
   },
 
-  // Old SPOC exam list: .j-status is the only reliable submission signal for
-  // source-term exams whose DTO lacks usedTryCount (e.g. 大学物理（二）).
-  // Only apply to matching exam rows; unknown/empty status is ignored.
+  // SPOC exam list: the legacy card exposes .j-status, while the redesigned
+  // card exposes "有效提交次数" (e.g. 1/1). Both are explicit submission signals
+  // for DTOs that lack a usable usedTryCount. Only apply to matching exam rows;
+  // unknown/empty evidence is ignored.
   async PAGE_SPOC_EXAMS(msg) {
     const courseId = String(msg.courseId || '');
     const exams = Array.isArray(msg.exams) ? msg.exams : [];
     if (!courseId || exams.length === 0) return { success: false, error: 'Invalid payload' };
     const autoDetect = normalizeSettings(await getUserSettings()).autoDetectEnabled;
-    const termId = msg.termId != null ? String(msg.termId) : '';
+    // A SPOC page has two term ids: the route/shell term and the source-course
+    // term. Both can hold exams with the same title (课程内容 vs 老师新增内容),
+    // so accept a match on either. The content script sends both.
+    const wantedTerms = new Set(
+      [msg.termId, msg.routeTermId].map(v => (v == null ? '' : String(v))).filter(Boolean)
+    );
     let updated = 0;
+    let classified = 0;
     await mutateHomeworkItems(items => {
       for (const exam of exams) {
         if (!exam) continue;
         const wantedTitle = normalizeIdentityText(exam.title);
         if (!wantedTitle) continue;
-        const status = classifySpocExamStatus(exam.statusText, exam.buttonText, exam.buttonDisabled);
+        const status = classifySpocExamStatus(
+          exam.statusText,
+          exam.buttonText,
+          exam.buttonDisabled,
+          exam.validSubmissionText
+        );
         if (status == null) continue;
+        classified++;
         for (const item of items) {
           if (!item || item.type !== 'exam') continue;
           if (String(item.courseId) !== courseId) continue;
-          if (termId && item.termId && String(item.termId) !== termId) continue;
+          if (wantedTerms.size > 0 && item.termId && !wantedTerms.has(String(item.termId))) continue;
           if (normalizeIdentityText(item.title) !== wantedTitle) continue;
           // New-format exam parts / API are authoritative; never overwrite their
           // explicit boolean with a DOM read. DOM may update only its own value.
@@ -647,6 +660,16 @@ const MESSAGE_HANDLERS = {
       }
     });
     if (updated > 0) await updateBadgeFromStorage();
+    console.log(
+      '[MOOC Reminder] PAGE_SPOC_EXAMS:',
+      exams.length,
+      'card(s) for',
+      courseId,
+      '| classified:',
+      classified,
+      '| updated:',
+      updated
+    );
     return { success: true, updated };
   },
 

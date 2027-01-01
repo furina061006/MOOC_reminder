@@ -41,21 +41,46 @@ export function resolveExamSubmission(exam) {
 }
 
 /**
- * Classify the old SPOC exam card's status text / button into submitted state.
- * The SPOC exam list is server-rendered and exposes the only reliable status for
+ * Parse the "有效提交次数" label on the new SPOC exam card. The card renders
+ * the label and its value in separate elements, so callers pass the card's text:
+ *
+ *   有效提交次数：1/1   → 1
+ *   有效提交次数：0/1   → 0
+ *
+ * Returns null when the label is absent or has no numeric value.
+ */
+export function parseSpocValidSubmissionCount(text) {
+  const m = /有效提交次数\s*[:：]?\s*(\d+)/.exec(String(text || ''));
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Classify a SPOC exam card's DOM evidence into submitted state.
+ *
+ * The exam list is server-rendered and exposes the only reliable status for
  * source-term exams whose DTO has no usedTryCount (e.g. 大学物理（二）):
  *
  *   <a class="...j-examBtn u-btn-disabled">进入考试</a>
  *   <div class="j-status">答案已成功提交！请耐心等待成绩公布</div>
  *
+ * The 2026-10 redesigned cards drop .j-status in favour of an explicit
+ * "有效提交次数：1/1" row plus a "查看答卷" link; a positive count is equally
+ * authoritative (it exists only after a paper was submitted).
+ *
  * Returns true/false when the DOM says so, null when there is no explicit
  * evidence (unknown must not be treated as completed).
  */
-export function classifySpocExamStatus(statusText, buttonText, buttonDisabled) {
+export function classifySpocExamStatus(statusText, buttonText, buttonDisabled, validSubmissionText) {
   const status = String(statusText || '').trim();
   const button = String(buttonText || '').trim();
+  const validSubmissionCount = parseSpocValidSubmissionCount(validSubmissionText);
 
   if (/已成功提交|已提交|已完成|已批阅|已通过|已互评|查看成绩|查看分数|成绩已公布/.test(status)) {
+    return true;
+  }
+  // Positive evidence wins over a stale negative status: an exam can retain an
+  // old "未提交" label while still showing a valid submission row.
+  if (validSubmissionCount != null && validSubmissionCount > 0) {
     return true;
   }
   if (/未提交|尚未提交|未参加|未完成|待提交|未开始|未开放|未作答|待完成/.test(status)) {
@@ -65,6 +90,9 @@ export function classifySpocExamStatus(statusText, buttonText, buttonDisabled) {
     return true;
   }
   if (/未提交|尚未提交|未开始|未开放/.test(button)) {
+    return false;
+  }
+  if (validSubmissionCount != null) {
     return false;
   }
   // An enabled 进入考试/继续考试 means the paper can still be opened; a

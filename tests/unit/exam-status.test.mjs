@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { resolveExamSubmission, classifySpocExamStatus } from '../../src/shared/exam-status.js';
+import {
+  resolveExamSubmission,
+  classifySpocExamStatus,
+  parseSpocValidSubmissionCount
+} from '../../src/shared/exam-status.js';
 
 test('a top-level submitted status does not override an unsubmitted part', () => {
   // Real /exams page snapshot (2027-01-01): top-level status was "submitted"
@@ -64,8 +68,35 @@ test('SPOC exam DOM status recognizes an explicit unsubmitted state', () => {
   assert.equal(classifySpocExamStatus('未开始', '进入考试', true), false);
 });
 
+test('SPOC new exam card counts as submitted when 有效提交次数 > 0', () => {
+  // 2027-01-01 real 模拟电子技术基础 SPOC 期中考试 card: no .j-status, but
+  // "有效提交次数：1/1" and a 查看答卷 link. The DTO still says usedTryCount:0.
+  assert.equal(classifySpocExamStatus(
+    '',
+    '进入考试',
+    false,
+    '有效提交次数：1/1'
+  ), true);
+  assert.equal(classifySpocExamStatus('评分阶段', '进入考试', false, '有效提交次数：1/1'), true);
+  // A positive count beats a stale negative status label.
+  assert.equal(classifySpocExamStatus('未提交', '', false, '有效提交次数：1/1'), true);
+});
+
+test('SPOC new exam card with zero valid submissions is not submitted', () => {
+  assert.equal(classifySpocExamStatus('', '进入考试', false, '有效提交次数：0/1'), false);
+});
+
+test('parseSpocValidSubmissionCount reads the used count only', () => {
+  assert.equal(parseSpocValidSubmissionCount('有效提交次数：1/1'), 1);
+  assert.equal(parseSpocValidSubmissionCount('有效提交次数: 0/1'), 0);
+  assert.equal(parseSpocValidSubmissionCount('有效提交次数：2'), 2);
+  assert.equal(parseSpocValidSubmissionCount('提交次数：1/1'), null);
+  assert.equal(parseSpocValidSubmissionCount(''), null);
+});
+
 test('SPOC exam DOM status stays unknown without explicit evidence', () => {
   assert.equal(classifySpocExamStatus('', '进入考试', true), null);
   assert.equal(classifySpocExamStatus('', '', true), null);
   assert.equal(classifySpocExamStatus('请耐心等待成绩公布', '进入考试', true), null);
+  assert.equal(classifySpocExamStatus('', '', false, '提交次数：1/1'), null);
 });
