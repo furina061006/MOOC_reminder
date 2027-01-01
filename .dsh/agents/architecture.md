@@ -41,7 +41,7 @@ src/
   → SPOC: spoc-tid-bridge.js (WAR) 读 window.moocTermDto.id → DOM bridge
   → COURSE_API_DATA → Service Worker
     → apiExtractHomework() 解析 → HomeworkItem[]
-    → reconcileHomeworkData() 合并（UID 匹配 dedup）
+    → enrichAndReconcile()：存在互评待查条目时 SW 直接查询 DWR（userId 取 Cookie / 课程页 HTML）→ applyPeerReviewStatuses() → reconcileHomeworkData()
     → updateBadgeFromStorage()
   → 批量响应完成、超时或 tab 被关闭后，只清理扩展自己创建的临时页
 ```
@@ -64,10 +64,13 @@ Content Script（icourse163.org 同源）
   ↓ COURSE_API_DATA → SW
 SW
   ↓ apiExtractHomework() 解析 → 基于 scorePubStatus + usedTryCount + userScore
+  ↓ enrichAndReconcile()：存在互评待查条目 → 解析 userId（Cookie / 直连抓取课程页 HTML）→ SW 直接 fetch MocEvaluateBean DWR → 解析回调
   ↓ reconcileHomeworkData() 合并（UID 匹配 dedup）
   ↓ updateBadgeFromStorage()
   ↓ 临时代理：BATCH 完成、超时或关闭后仅关闭该扩展创建的 tab
 ```
+
+后台刷新（`apiRefreshCourse`）与页面抓取共用同一个 `enrichAndReconcile()`，互评状态查询不依赖标签页上下文。
 
 ### 消息协议
 

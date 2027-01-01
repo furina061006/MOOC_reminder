@@ -95,6 +95,33 @@ Body: {"tid": 1247802197, "aid": null, "isDraft": false}
 
 返回单个作业的详细信息，含 `submitStatus`（作业提交状态）等补充字段。
 
+### 互评完成状态: MocEvaluateBean.getEvaluateStatus.dwr
+
+`getLastLearnedMocTermDto` / `getOpenHomeworkInfo` 都不返回「用户本人是否完成互评」；作业详情页用 DWR 接口查询：
+
+```
+POST https://www.icourse163.org/dwr/call/plaincall/MocEvaluateBean.getEvaluateStatus.dwr
+Content-Type: text/plain; charset=UTF-8
+
+callCount=1
+windowName=
+c0-scriptName=MocEvaluateBean
+c0-methodName=getEvaluateStatus
+c0-id=0
+c0-param0=NUMBER:{testId}
+c0-param1=NUMBER:{userId}
+batchId=1
+page=%2Flearn%2F
+scriptSessionId=${scriptSessionId}
+```
+
+- `testId` 是 **`node.test.id`**，不是作业节点 id（`homeworkId` = `node.id`）；互评查询必须用 `testId`。
+- `userId` 优先取 Cookie `NETEASE_WDA_UID`（形如 `<数字>#|#<时间戳>`）里 `#|#` 之前的数字；读不到时回退解析页面 HTML 的 `webUser.id`（兼容旧版 `window.webUser = {…}` 与新版 `business-runtime-globals` JSON）。
+- `batchId` 必带；缺失时服务端不返回正常回调。
+- 响应是文本：`//#DWR-INSERT\n//#DWR-REPLY\ndwr.engine._remoteHandleCallback('1','0',{…});`，字段 `stepSubmitted` / `stepTrained` / `stepEvaluated` / `stepSelfEvaluated`。
+- **只有 `stepEvaluated === true && stepSelfEvaluated === true` 才算互评+自评完成**；异常回调、缺字段、解析失败一律按「未知」处理，不抑制提醒。
+- 该接口按显式 `(testId, userId)` 查询，不依赖 Referer/UA；但 **DWR 校验 `Origin`**：扩展上下文默认发出的 `Origin: chrome-extension://…` 会被 403 拒绝，SW 必须显式设置 `Origin: https://www.icourse163.org`（与 `apiFetchRpcTermDto`/`apiFetchDwrTermDto` 一致）。`host_permissions` 已含 icourse163，因此 **SW 直接 `fetch`**（并发上限 4、超时 15 秒，复用 `withTimeout`），不需要经过内容脚本代理；userId 缺失时 SW 也直接抓取课程页 HTML。2026-12-27 已在真实 Edge 扩展环境实测：不带 Origin 返回 403，带 Origin 返回 200 及 `stepEvaluated:true, stepSelfEvaluated:true`。
+
 ### 端点可用性矩阵
 
 | 端点 | MOOC | SPOC |
@@ -104,6 +131,7 @@ Body: {"tid": 1247802197, "aid": null, "isDraft": false}
 | `getMocTermDto.rpc` DWR | ❌ | ❌ |
 | `getSpocTermDto.rpc` | — | ❌ code:-1004 |
 | `getOpenHomeworkInfo.rpc` | ✅ | ❌ code:-1007 |
+| `MocEvaluateBean.getEvaluateStatus.dwr` | ✅（SW 直连 DWR） | ✅（SW 直连 DWR） |
 
 ---
 

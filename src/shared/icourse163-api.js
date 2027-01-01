@@ -366,6 +366,12 @@ export function extractHomeworkFromTermDto(input, course) {
         const done = (score != null && totalScore != null && score > 0)
           || (submitted && !inPeerReview)
           || hasCompletedText(node, 0);
+        const testId = nt2.id != null ? String(nt2.id) : (node.testId != null ? String(node.testId) : '');
+        const enableEvaluation = node.enableEvaluation != null ? node.enableEvaluation : nt2.enableEvaluation;
+        const scorePubStatus = parseInt(
+          node.scorePubStatus != null ? node.scorePubStatus : nt2.scorePubStatus,
+          10
+        ) || 0;
 
         out.push({
           uid,
@@ -375,6 +381,7 @@ export function extractHomeworkFromTermDto(input, course) {
           lessonId: lessonId || '',
           homeworkId,
           ...(examId ? { examId } : {}),
+          testId,
           title: name.trim(),
           type: classifyType(name, explicitExam ? '6' : (node.contentType || (nt2 && nt2.type) || null)),
           courseName: course.courseName || '',
@@ -386,6 +393,9 @@ export function extractHomeworkFromTermDto(input, course) {
           autoDetectedCompleted: done,
           completionReason: done ? 'auto' : null,
           hwPhase: phase,
+          enableEvaluation: Boolean(enableEvaluation),
+          usedTryCount,
+          scorePubStatus,
           deadline,
           deadlineRaw: deadline ? '(API)' : null,
           score,

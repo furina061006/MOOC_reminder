@@ -23,6 +23,8 @@ function makeChromeStub() {
   const tabQueryCalls = [];
   const alarmsCreated = new Map();
   const badge = { text: null, color: null };
+  const cookieGetCalls = [];
+  let cookieGetResponder = async () => null;
   let tabsQueryResult = [];
   let tabMessageResponder = null;
   let tabUpdateResponder = null;
@@ -102,15 +104,21 @@ function makeChromeStub() {
         return true;
       }
     },
-    cookies: { async get() { return null; } }
+    cookies: {
+      async get(query) {
+        cookieGetCalls.push(query);
+        return await cookieGetResponder(query);
+      }
+    }
   };
 
   return {
     storageData, listeners, notificationsCreated, tabCreateRequests, tabsCreated, tabsUpdated, tabsRemoved, tabMessages, tabQueryCalls,
-    alarmsCreated, badge,
+    alarmsCreated, badge, cookieGetCalls,
     setTabsQuery(tabs) { tabsQueryResult = tabs; },
     setTabMessageResponder(fn) { tabMessageResponder = fn; },
-    setTabUpdateResponder(fn) { tabUpdateResponder = fn; }
+    setTabUpdateResponder(fn) { tabUpdateResponder = fn; },
+    setCookieGetResponder(fn) { cookieGetResponder = fn; }
   };
 }
 
@@ -1957,4 +1965,225 @@ test('DELETE_COURSE removes the course, its items and its tombstones', async () 
   assert.deepEqual(storedItems().map(i => i.courseId), ['BIT-1']);
   assert.deepEqual(h.storageData.get('dismissed_completed_uids'), ['BIT-1_tid11_ch_le_hwX'],
     'only the deleted course tombstones are dropped');
+});
+
+// ── 互评完成检测（MocEvaluateBean.getEvaluateStatus）────────────────────────
+
+const EVAL_DWR_DONE =
+  "//#DWR-INSERT\n//#DWR-REPLY\ndwr.engine._remoteHandleCallback('1','0'," +
+  '{evaluateEnd:1791819000000,evaluateStart:1790636400000,evaluatorId:1000000100,' +
+  'stepEvaluated:true,stepSelfEvaluated:true,stepSubmitted:true,stepTrained:false,' +
+  'testEnd:1790609400000,testId:1258596664,testStart:1789858839384});\n';
+const EVAL_DWR_INCOMPLETE =
+  "//#DWR-INSERT\n//#DWR-REPLY\ndwr.engine._remoteHandleCallback('1','0'," +
+  '{evaluateEnd:1791819000000,evaluateStart:1790636400000,evaluatorId:1000000100,' +
+  'stepEvaluated:true,stepSelfEvaluated:false,stepSubmitted:true,stepTrained:false});\n';
+
+function peerReviewPayload(testId = 1258596664) {
+  const now = Date.now();
+  return {
+    result: {
+      mocTermDto: {
+        chapters: [{
+          id: 9, name: '第9章', type: 'chapter',
+          lessons: [{
+            id: 91, name: '9.1', type: 'lesson',
+            units: [{
+              id: 1278580804, name: '第九周 单元作业', contentType: 3,
+              usedTryCount: 1, enableEvaluation: true, scorePubStatus: 0,
+              evaluateStart: now - 60000, evaluateEnd: now + 86400000,
+              test: {
+                id: testId, type: 3, deadline: now - 3600000,
+                usedTryCount: 1, enableEvaluation: true, scorePubStatus: 0,
+                evaluateStart: now - 60000, evaluateEnd: now + 86400000
+              }
+            }]
+          }]
+        }]
+      }
+    }
+  };
+}
+
+function seedPeerReviewCourse(courseId = 'NEU-777') {
+  const course = { courseId, termId: '777', courseName: '大学物理', schoolName: '', courseType: 'spoc' };
+  seedCourses([course]);
+  h.storageData.set('homework_items', []);
+  h.storageData.delete('dismissed_completed_uids');
+  h.setTabMessageResponder(null);
+  h.setCookieGetResponder(async () => null);
+  return course;
+}
+
+const EVAL_DWR_PATH = 'MocEvaluateBean.getEvaluateStatus.dwr';
+
+function textResponse(text) {
+  return { ok: true, status: 200, text: async () => text };
+}
+
+function installDwrResponder(dwrText, pageHtml = '') {
+  const calls = [];
+  setFetchResponder(async (url, options) => {
+    if (url.includes(EVAL_DWR_PATH)) {
+      calls.push({ url, options });
+      return textResponse(dwrText);
+    }
+    if (pageHtml) return textResponse(pageHtml);
+    throw new Error('unexpected fetch: ' + url);
+  });
+  return calls;
+}
+
+test('COURSE_API_DATA 查询 DWR 并把互评+自评完成的作业标记为自动完成', async () => {
+  const course = seedPeerReviewCourse();
+  h.setCookieGetResponder(async () => ({ value: '1000000100#|#1' }));
+  const dwrCalls = installDwrResponder(EVAL_DWR_DONE);
+
+  const res = await sendMessage(
+    { type: 'COURSE_API_DATA', course, rawData: peerReviewPayload() },
+    { tab: { id: 77 } }
+  );
+
+  assert.equal(res.success, true);
+  assert.equal(res.itemCount, 1);
+  const cookieCall = h.cookieGetCalls[h.cookieGetCalls.length - 1];
+  assert.equal(cookieCall.name, 'NETEASE_WDA_UID');
+  assert.equal(dwrCalls.length, 1);
+  assert.match(dwrCalls[0].url, new RegExp(EVAL_DWR_PATH.replace(/\./g, '\\.') + '$'));
+  assert.equal(dwrCalls[0].options.method, 'POST');
+  assert.equal(dwrCalls[0].options.headers.Origin, 'https://www.icourse163.org',
+    '缺少课程站 Origin 时 icourse163 DWR 会返回 403');
+  assert.match(dwrCalls[0].options.body, /c0-param0=NUMBER:1258596664/);
+  assert.match(dwrCalls[0].options.body, /c0-param1=NUMBER:1000000100/);
+  assert.match(dwrCalls[0].options.body, /batchId=\d+/);
+
+  const item = storedItems()[0];
+  assert.equal(item.checkedOff, true);
+  assert.equal(item.autoDetectedCompleted, true);
+  assert.equal(item.completionReason, 'auto');
+  assert.equal(item.status, 'completed');
+  assert.equal(item.peerReviewDone, true);
+  assert.equal(item.apiCompleted, false, '互评完成不应冒充 API 完成标记');
+});
+
+test('COURSE_API_DATA 在 DWR 明确返回未完成时保持未完成', async () => {
+  const course = seedPeerReviewCourse();
+  h.setCookieGetResponder(async () => ({ value: '1000000100#|#1' }));
+  installDwrResponder(EVAL_DWR_INCOMPLETE);
+
+  const res = await sendMessage(
+    { type: 'COURSE_API_DATA', course, rawData: peerReviewPayload() },
+    { tab: { id: 78 } }
+  );
+
+  assert.equal(res.success, true);
+  const item = storedItems()[0];
+  assert.equal(item.checkedOff, false);
+  assert.equal(item.peerReviewDone, false);
+  assert.equal(item.peerReviewStatus, undefined);
+});
+
+test('COURSE_API_DATA 在拿不到 userId 时不发起 DWR 查询并保持未知状态', async () => {
+  const course = seedPeerReviewCourse();
+  const dwrCalls = installDwrResponder(EVAL_DWR_DONE, '<html>no user</html>');
+
+  const res = await sendMessage(
+    { type: 'COURSE_API_DATA', course, rawData: peerReviewPayload() },
+    { tab: { id: 79 } }
+  );
+
+  assert.equal(res.success, true);
+  assert.equal(dwrCalls.length, 0);
+  const item = storedItems()[0];
+  assert.equal(item.checkedOff, false);
+  assert.equal(item.peerReviewDone, undefined);
+});
+
+test('COURSE_API_DATA 在 Cookie 缺失时直接抓取课程页 HTML 解析 userId', async () => {
+  const course = seedPeerReviewCourse();
+  const dwrCalls = installDwrResponder(
+    EVAL_DWR_DONE,
+    'window.webUser = { id:"1000000200", nickName:"测试" };'
+  );
+
+  await sendMessage(
+    { type: 'COURSE_API_DATA', course, rawData: peerReviewPayload() },
+    { tab: { id: 80 } }
+  );
+
+  assert.equal(dwrCalls.length, 1);
+  assert.match(dwrCalls[0].options.body, /c0-param1=NUMBER:1000000200/);
+  assert.equal(storedItems()[0].checkedOff, true);
+});
+
+test('已确认的互评完成状态在后续查询失败时不被回退', async () => {
+  const course = seedPeerReviewCourse();
+  h.setCookieGetResponder(async () => ({ value: '1000000100#|#1' }));
+  installDwrResponder(EVAL_DWR_DONE);
+  await sendMessage(
+    { type: 'COURSE_API_DATA', course, rawData: peerReviewPayload() },
+    { tab: { id: 81 } }
+  );
+  assert.equal(storedItems()[0].checkedOff, true);
+
+  // 第二次同步：Cookie 没了，也拿不到页面 userId → 本次查询无结果
+  h.setCookieGetResponder(async () => null);
+  installDwrResponder(EVAL_DWR_DONE, '<html></html>');
+  await sendMessage(
+    { type: 'COURSE_API_DATA', course, rawData: peerReviewPayload() },
+    { tab: { id: 81 } }
+  );
+
+  const item = storedItems()[0];
+  assert.equal(item.checkedOff, true);
+  assert.equal(item.autoDetectedCompleted, true);
+  assert.equal(item.status, 'completed');
+  assert.equal(item.peerReviewDone, true);
+});
+
+test('DWR 明确返回互评未完成时允许从已完成回退为未完成', async () => {
+  const course = seedPeerReviewCourse();
+  h.setCookieGetResponder(async () => ({ value: '1000000100#|#1' }));
+  installDwrResponder(EVAL_DWR_DONE);
+  await sendMessage(
+    { type: 'COURSE_API_DATA', course, rawData: peerReviewPayload() },
+    { tab: { id: 82 } }
+  );
+  assert.equal(storedItems()[0].checkedOff, true);
+
+  installDwrResponder(EVAL_DWR_INCOMPLETE);
+  await sendMessage(
+    { type: 'COURSE_API_DATA', course, rawData: peerReviewPayload() },
+    { tab: { id: 82 } }
+  );
+
+  const item = storedItems()[0];
+  assert.equal(item.peerReviewDone, false);
+  assert.equal(item.checkedOff, false);
+  assert.equal(item.autoDetectedCompleted, false);
+  assert.equal(item.status, 'unfinished');
+});
+
+test('次级去重分支同样保留已确认的互评完成状态', async () => {
+  const course = seedPeerReviewCourse();
+  h.storageData.set('homework_items', [{
+    uid: 'legacy_uid',
+    courseId: 'NEU-777', termId: '777', courseType: 'spoc',
+    title: '第九周 单元作业', type: 'homework', deadline: null,
+    status: 'completed', checkedOff: true, autoDetectedCompleted: true,
+    completionReason: 'auto', peerReviewDone: true
+  }]);
+  installDwrResponder(EVAL_DWR_DONE, '<html></html>');
+
+  await sendMessage(
+    { type: 'COURSE_API_DATA', course, rawData: peerReviewPayload() },
+    { tab: { id: 83 } }
+  );
+
+  const item = storedItems()[0];
+  assert.equal(item.previousUid, 'legacy_uid');
+  assert.equal(item.peerReviewDone, true);
+  assert.equal(item.checkedOff, true);
+  assert.equal(item.autoDetectedCompleted, true);
+  assert.equal(item.status, 'completed');
 });

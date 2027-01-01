@@ -16,7 +16,7 @@
   │              └─ done？
   │                   ├─ userScore > 0 → 完成（① 有成绩）
   │                   ├─ usedTryCount > 0 && (type:3 || type:6)
-  │                   │    └─ inPeerReview? → y → 等待互评（手动确认）
+  │                   │    └─ inPeerReview? → y → 等待互评（DWR 查得互评+自评完成 → 完成；否则未完成）
   │                   │    └─ no → 完成（② 已提交）
   │                   └─ 含已完成/已批阅文本 → 完成（③ 文本标记）
 ```
@@ -30,7 +30,7 @@
 | exam (type:6) | `usedTryCount > 0` 且有成绩 | 完成 |
 | 显式考试（`taskType`/`nodeType`/`examId`） | `parts[].usedTryCount > 0` | 完成（新版考试的尝试次数在子试卷上） |
 | homework 无互评 | `usedTryCount > 0` | 完成 |
-| homework 互评中 (窗口内) | `scorePubStatus:0` + `now < evaluateEnd` | **未完成** |
+| homework 互评中 (窗口内) | `scorePubStatus:0` + `now < evaluateEnd` | **未完成**；DWR `stepEvaluated && stepSelfEvaluated` 为真 → 完成（自动） |
 | homework 互评中 (窗口过期) | `scorePubStatus:0` + `now >= evaluateEnd` | 完成 |
 | homework 窗口关闭但未到期 | `scorePubStatus:1` + `now < evaluateEnd` | 未完成（降级到时间判断） |
 | homework 窗口关闭且到期 | `scorePubStatus:1` + `now >= evaluateEnd` | 完成 |
@@ -66,21 +66,30 @@ function apiDetectPhase(node) {
 
 `node.test` 后备：部分 SPOC 课程的互评字段（`scorePubStatus`/`evaluateStart`/`evaluateEnd`）不在顶层而在 `test` 子对象中。
 
-### 互评检测的局限性
+### 互评完成检测（DWR）
 
-**平台 API 不暴露「用户是否完成了互评」的字段。** 
+主 DTO 与 `getOpenHomeworkInfo` 确实不暴露「用户是否完成了互评」：
 
-- `submitStatus` (getOpenHomeworkInfo) 只追作业提交，不追互评
-- `scorePubStatus: 1` 表示「互评窗口已关闭」，不等于「用户完成了互评」
-  - 已验证：SPOC 作业未做互评、窗口过期后 scorePubStatus 仍然是 1
+- `submitStatus` 只追作业提交，不追互评；
+- `scorePubStatus: 1` 表示「互评窗口已关闭」，不等于「用户完成了互评」（已验证：SPOC 作业未做互评、窗口过期后 scorePubStatus 仍然是 1）。
 
-**唯一盲区**：互评窗口内的作业 (scorePubStatus:0)。这个阶段不知道用户是否已提交互评，所以标记为「手动确认」。
+但作业详情页自身会通过 `MocEvaluateBean.getEvaluateStatus.dwr` 查询互评状态（报文与参数见 [platform.md](platform.md)）。页面抓取（`COURSE_API_DATA`）与后台刷新（`apiRefreshCourse`）都走同一个 `enrichAndReconcile()`：提取后对候选条目（`pickPeerReviewItems`：作业、`enableEvaluation === true`、`usedTryCount > 0`、`scorePubStatus !== 2`、有 `testId`；不依赖 `hwPhase`，避免阶段标签缺失时漏查）批量查询：
+
+- `stepEvaluated === true && stepSelfEvaluated === true` → `peerReviewDone: true`，并置 `status: 'completed'`、`checkedOff: true`、`autoDetectedCompleted: true`、`completionReason: 'auto'`（不写 `apiCompleted`，不冒充 API DTO 的完成标记）；
+- 查询成功但未全部完成 → `peerReviewDone: false`（明确未完成，保持提醒，并允许从已完成回退）；
+- 查询失败 / 缺少 `userId` / 无 `testId` / 解析失败 → **不写** `peerReviewDone`（未知，绝不因此抑制提醒）；
+- reconcile 保护（`preservePeerReviewCompletion`，UID 主分支与次级去重分支共用）：已有 `peerReviewDone: true` 的条目在后续查询没有结果（`undefined`）时沿用完成状态；明确返回 `false` 才允许翻回未完成。
+
+- **请求头**：SW 直接 fetch DWR 时必须显式设置 `Origin: https://www.icourse163.org`；扩展上下文默认的 `Origin: chrome-extension://…` 会被服务端以 403 拒绝（2026-12-27 真实 Edge 扩展环境验证）。
+
+**限制**：DWR 是平台页面内部接口，改版可能失效；失效时只是退回原来的「手动确认」行为，不会误标完成。
 
 ### Popup 标签
 
 | 条件 | 标签 |
 |---|---|
-| 互评窗口内 (scorePubStatus:0 + 窗口内) | `手动确认`(琥珀色) + `互评中`(黄色) |
+| 互评窗口内、状态未知（`peerReviewDone` 非 boolean） | `手动确认`(琥珀色) + `互评中`(黄色) |
+| 互评窗口内、DWR 已查得结果（`peerReviewDone` 为 boolean） | `自动检测`(绿色) + `互评中`(黄色)；`peerReviewDone === true` 时已完成并归入已完成列表 |
 | 考试 (所有) | `手动确认`(琥珀色) |
 | 其他所有自动判定 | `自动检测`(绿色) |
 
@@ -104,6 +113,7 @@ API 提供 `contentType` 字段作为类型标识，优先级高于名字正则�
 |------|:---:|------|
 | hasSignal（提取门槛） | ✅ | deadline/score 可能在 test |
 | apiDetectPhase（互评） | ✅ | scorePubStatus 等在 test |
+| testId（DWR 查询参数） | ✅ | 互评查询用的是 node.test.id，不是节点 id |
 | submitted（已提交） | ✅ | usedTryCount/type 在 test |
 | classifyType（分类） | ✅ | contentType 优先，test.type 后备 |
 | 名字正则提取 | ❌ 仅 contentType 空缺时 | 避免误匹配 |
