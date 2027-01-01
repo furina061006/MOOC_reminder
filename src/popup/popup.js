@@ -746,8 +746,9 @@ function createHomeworkItem(item) {
   autoEl.style.fontSize = '10px';
   var inPeerReview = item.type === 'homework' && item.hwPhase === 'peerreview';
   var peerReviewKnown = inPeerReview && typeof item.peerReviewDone === 'boolean';
-  if ((inPeerReview && !peerReviewKnown) || item.type === 'exam') {
-    // 互评状态未知 / 考试：无法可靠自动检测 → 标记为手动确认
+  var examKnown = item.type === 'exam' && typeof item.examSubmitted === 'boolean';
+  if ((inPeerReview && !peerReviewKnown) || (item.type === 'exam' && !examKnown)) {
+    // 互评状态未知 / 考试状态未知：无法可靠自动检测 → 标记为手动确认
     autoEl.textContent = '手动确认';
     autoEl.style.background = '#ffeaa7';
     autoEl.style.color = '#6c5200';

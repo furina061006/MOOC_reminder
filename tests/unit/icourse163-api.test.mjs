@@ -374,6 +374,66 @@ test('an exam submitted through a part is marked completed', () => {
   assert.equal(items[0].score, 88);
 });
 
+test('part submitStatus marks the exam completed without usedTryCount or a score', () => {
+  const deadline = new Date('2027-01-07T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [], exams: [{
+      id: 1234000004, name: '期末考试', taskType: 'exam', deadline, totalScore: 100,
+      parts: [{ id: 1, name: '客观题', deadline, submitStatus: 2, usedTryCount: 0, score: null }]
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '4' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].checkedOff, true, 'submitStatus >= 2 means the part was submitted');
+  assert.equal(items[0].examSubmitted, true);
+});
+
+test('a top-level status submitted with unsubmitted parts is not completion', () => {
+  const deadline = new Date('2027-01-07T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [], exams: [{
+      id: 1234000005, name: '期末考试', taskType: 'exam', deadline, totalScore: 100,
+      status: 'submitted',
+      parts: [{ id: 1, name: '客观题', deadline, submitStatus: 0, usedTryCount: 0, score: null }]
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '5' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].checkedOff, false, 'top-level status must not hide an unsubmitted sub-paper');
+  assert.equal(items[0].examSubmitted, false);
+});
+
+test('an exam with one unsubmitted part is still unfinished', () => {
+  const deadline = new Date('2027-01-07T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [], exams: [{
+      id: 1234000006, name: '期末考试', taskType: 'exam', deadline, totalScore: 100,
+      parts: [
+        { id: 1, name: '客观题', deadline, submitStatus: 2 },
+        { id: 2, name: '主观题', deadline, submitStatus: 0 }
+      ]
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '6' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].checkedOff, false);
+  assert.equal(items[0].examSubmitted, false);
+});
+
+test('an exam without part-level signals stays unknown instead of trusting status', () => {
+  const deadline = new Date('2027-01-07T23:30:00').getTime();
+  const payload = {
+    result: { mocTermDto: { chapters: [], exams: [{
+      id: 1234000007, name: '期末考试', taskType: 'exam', deadline, totalScore: 100,
+      status: 'submitted', parts: [{ id: 1, name: '客观题', deadline }]
+    }] } }
+  };
+  const items = extractHomeworkFromTermDto(payload, { courseId: 'NEU-1', termId: '7' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].checkedOff, false);
+  assert.equal('examSubmitted' in items[0], false, 'unknown status must stay undefined for the manual label');
+});
+
 test('a non-exam node with examId:-1 is not promoted to an exam', () => {
   const deadline = new Date('2026-11-06T22:00:00').getTime();
   const dto = dtoWithUnits([

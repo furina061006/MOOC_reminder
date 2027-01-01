@@ -26,9 +26,9 @@
 | 类型 | 条件 | 判定 |
 |---|---|---|
 | quiz (type:2) | `userScore > 0` | 完成 |
-| exam (type:6) | `userScore > 0` | 完成（标签：手动确认） |
-| exam (type:6) | `usedTryCount > 0` 且有成绩 | 完成 |
-| 显式考试（`taskType`/`nodeType`/`examId`） | `parts[].usedTryCount > 0` | 完成（新版考试的尝试次数在子试卷上） |
+| 旧版考试（无 parts 级信号） | `userScore > 0` | 完成（标签：手动确认） |
+| 旧版考试（无 parts 级信号） | `usedTryCount > 0` 且有成绩 | 完成 |
+| 显式考试（`taskType`/`nodeType`/`examId`）且有 `parts[]` | 每个子卷 `submitStatus >= 2`（缺失时看 `usedTryCount > 0`） | 所有子卷都明确已提交才完成；缺任一信号 → 未知，保持「手动确认」 |
 | homework 无互评 | `usedTryCount > 0` | 完成 |
 | homework 互评中 (窗口内) | `scorePubStatus:0` + `now < evaluateEnd` | **未完成**；DWR `stepEvaluated && stepSelfEvaluated` 为真 → 完成（自动） |
 | homework 互评中 (窗口过期) | `scorePubStatus:0` + `now >= evaluateEnd` | 完成 |
@@ -90,7 +90,8 @@ function apiDetectPhase(node) {
 |---|---|
 | 互评窗口内、状态未知（`peerReviewDone` 非 boolean） | `手动确认`(琥珀色) + `互评中`(黄色) |
 | 互评窗口内、DWR 已查得结果（`peerReviewDone` 为 boolean） | `自动检测`(绿色) + `互评中`(黄色)；`peerReviewDone === true` 时已完成并归入已完成列表 |
-| 考试 (所有) | `手动确认`(琥珀色) |
+| 考试：`examSubmitted` 为 boolean | `自动检测`(绿色) |
+| 考试：无 `examSubmitted`（旧版/SPOC/缺 parts 字段） | `手动确认`(琥珀色) |
 | 其他所有自动判定 | `自动检测`(绿色) |
 
 ### contentType 优先级
@@ -137,6 +138,17 @@ API 提供 `contentType` 字段作为类型标识，优先级高于名字正则�
 
 名字正则仍只在 contentType 缺失时兜底；不要把这条改成「名字含考试就放行」。现有实现见
 `isExplicitExam` / `firstPartNumber`（shared）与 `apiIsExplicitExam` / `apiFirstPartNumber`（SW 内联）。
+
+### 新版普通课程的考试完成状态（2027-01）
+
+新版考试条目在 `outline.exams[].parts[]` 里带有每个子卷的提交状态：
+
+- `submitStatus`：null/1 = 未打开/草稿，2 = 已提交；**存在时优先于 `usedTryCount`**（与平台考试卡片 JS 一致）；
+- `usedTryCount`：`submitStatus` 缺失时的后备（>0 = 已提交）；
+- 顶层 `exam.status` **不能用于完成判定**：2027-01-01 的真实快照里顶层是 `submitted`，但客观题 `submitStatus` 为 0、`usedTryCount` 为 0，页面显示「前往作答」。只看顶层会把未提交考试误标完成、抑制提醒；
+- `src/shared/exam-status.js` 的 `resolveExamSubmission(exam)` 只看 `parts[]`：所有子卷都有明确信号且全部已提交才返回 `true`；任一明确未提交返回 `false`；任一子卷缺信号返回 `null`。三态结果写入 `examSubmitted`（仅 `true`/`false` 时存在），两份提取器同步调用同一函数；
+- reconcile 用 `preserveExamCompletion` 在后续旧 DTO 没有 `parts` 数据时保留 `examSubmitted: true` 与完成状态，后续明确 `false` 才允许回退；
+- `main.js` 在 Flight 文本/地址变化时重新上报，因此提交后刷新页面或重新打开 popup 刷新能拿到新状态。
 
 ## 同一门考试的两个数据源（2026-12）
 

@@ -129,8 +129,20 @@
   // getLastLearnedMocTermDto 的 DTO 里，而是作为 React Flight 数据内联在页面
   // <script> 里（`self.__next_f.push([1,"…"])`）。把原始脚本文本转给 SW 解析：
   // 解析器与 chrome/DOM 无关，可单测（src/shared/next-flight.js）。
-  var embeddedOutlineReported = false;
+  var lastEmbeddedOutlineKey = '';
   var embeddedOutlineFetchTried = false;
+
+  // 只跳过「同一个页面 + 同一份 Flight 文本」：F5 或 SPA 重新渲染后，考试提交
+  // 状态会出现在新的 Flight 文本里；每次刷新都重报一次，否则 examSubmitted
+  // 永远不会更新（这也是 /exams 页面改版后自动检测能生效的前提）。
+  function embeddedOutlineReportKey(text) {
+    var h = 2166136261;
+    for (var i = 0; i < text.length; i++) {
+      h ^= text.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return window.location.href + '|' + text.length + '|' + (h >>> 0).toString(16);
+  }
 
   function collectNextFlightText(root) {
     var chunks = [];
@@ -199,17 +211,20 @@
   }
 
   async function reportEmbeddedOutline() {
-    if (embeddedOutlineReported) return false;
     var meta = parseCourseUrl(window.location.href);
     if (!meta || !meta.courseId || !meta.termId || meta.isSpoc) return false;
 
-    var resp = await sendEmbeddedOutline(readNextFlightScriptText(), meta);
+    var currentText = readNextFlightScriptText();
+    var key = embeddedOutlineReportKey(currentText);
+    if (key === lastEmbeddedOutlineKey) return false;
+
+    var resp = await sendEmbeddedOutline(currentText, meta);
     if (!resp || !resp.found) {
       var remoteText = await fetchExamsOutlineText();
       if (remoteText) resp = await sendEmbeddedOutline(remoteText, meta);
     }
     if (resp && resp.found) {
-      embeddedOutlineReported = true;
+      lastEmbeddedOutlineKey = key;
       console.log('[MOOC Reminder] Embedded learn-shell outline reported, exam items:', resp.itemCount);
       return true;
     }

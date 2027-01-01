@@ -65,6 +65,7 @@ import {
   resolveDownloadTarget
 } from '../shared/update-check.js';
 import { extractLearnOutlines, hasUsableExam } from '../shared/next-flight.js';
+import { resolveExamSubmission } from '../shared/exam-status.js';
 import {
   NETEASE_UID_COOKIE,
   EVALUATE_DWR_URL,
@@ -1071,6 +1072,18 @@ function findUniqueHomeworkCandidate(items, newItem) {
   return matches.length === 1 ? matches[0].index : -1;
 }
 
+function preserveExamCompletion(existing, newItem, autoDetect) {
+  if (!existing || existing.examSubmitted !== true) return;
+  // 后续 payload（例如旧 DTO）不带 parts 级提交字段时沿用；明确返回 false 才允许回退
+  if (newItem.examSubmitted !== undefined) return;
+  newItem.examSubmitted = true;
+  if (!autoDetect || newItem.manuallyCheckedOff) return;
+  newItem.checkedOff = true;
+  newItem.autoDetectedCompleted = true;
+  newItem.status = 'completed';
+  if (!newItem.completionReason) newItem.completionReason = 'auto';
+}
+
 function preservePeerReviewCompletion(existing, newItem, autoDetect) {
   if (!existing || existing.peerReviewDone !== true) return;
   // 只在本次查询没有结果（undefined）时沿用；明确返回 false 表示允许回退为未完成
@@ -1140,6 +1153,7 @@ async function reconcileHomeworkData(course, newItems) {
           target.item.completionReason = 'manual';
         }
         if (extra.item.apiCompleted) target.item.apiCompleted = true;
+        if (extra.item.examSubmitted === true) target.item.examSubmitted = true;
         if (extra.item.firstSeen && (!target.item.firstSeen || extra.item.firstSeen < target.item.firstSeen)) {
           target.item.firstSeen = extra.item.firstSeen;
         }
@@ -1170,13 +1184,14 @@ async function reconcileHomeworkData(course, newItems) {
       newItem.lastUpdated = new Date().toISOString();
 
       // apiCompleted 标记保护：API 确认的完成状态不被 DOM 数据回退
-      if (existing.apiCompleted && !newItem.apiCompleted && !newItem.manuallyCheckedOff) {
+      if (existing.apiCompleted && !newItem.apiCompleted && !newItem.manuallyCheckedOff && newItem.examSubmitted !== false) {
         newItem.checkedOff = true;
         newItem.autoDetectedCompleted = true;
         if (!newItem.completionReason) newItem.completionReason = 'auto';
       }
 
       preservePeerReviewCompletion(existing, newItem, autoDetect);
+      preserveExamCompletion(existing, newItem, autoDetect);
 
       // 保留作业互评阶段：如果新爬取未检测到阶段，沿用已有值
       if (!newItem.hwPhase && existing.hwPhase) {
@@ -1206,6 +1221,7 @@ async function reconcileHomeworkData(course, newItems) {
         var oldUid = dupExisting.uid;
         var oldHwPhase = dupExisting.hwPhase;
         preservePeerReviewCompletion(dupExisting, newItem, autoDetect);
+        preserveExamCompletion(dupExisting, newItem, autoDetect);
         Object.assign(existingItems[dupIdx], newItem);
         // 保留互评阶段：新爬取未检测到时沿用旧值
         if (!existingItems[dupIdx].hwPhase && oldHwPhase) {
@@ -1225,7 +1241,7 @@ async function reconcileHomeworkData(course, newItems) {
           existingItems[dupIdx].checkedOff = true;
           existingItems[dupIdx].manuallyCheckedOff = true;
           existingItems[dupIdx].completionReason = 'manual';
-        } else if (wasCheckedOff || (autoDetect && newItem.autoDetectedCompleted)) {
+        } else if ((wasCheckedOff && newItem.examSubmitted !== false) || (autoDetect && newItem.autoDetectedCompleted)) {
           existingItems[dupIdx].checkedOff = true;
           existingItems[dupIdx].completionReason = (autoDetect && newItem.autoDetectedCompleted) ? 'auto' : oldCompletionReason;
         }
@@ -2514,9 +2530,13 @@ function apiExtractHomework(input, course) {
         var submitted = usedTryCount > 0 && (nType === 3 || nType === 6);
         // 互评中不算完成（等待评分），互评期结束后回到已提交则算完成
         var inPeerReview = apiDetectPhase(node) === 'peerreview';
-        var done = (score != null && totalScore != null && score > 0)
+        // 新版普通课程考试：平台自己的卡片判定优先看每个子卷的
+        // submitStatus / usedTryCount（不认顶层 status，见 exam-status.js）。
+        var examSubmitted = isExamNode ? resolveExamSubmission(node) : null;
+        var legacyDone = (score != null && totalScore != null && score > 0)
                 || (submitted && !inPeerReview)
                 || apiHasCompletedText(node, 0);
+        var done = examSubmitted != null ? examSubmitted : legacyDone;
         var testId = nt2.id != null ? String(nt2.id) : (node.testId != null ? String(node.testId) : '');
         var enableEvaluation = node.enableEvaluation != null ? node.enableEvaluation : nt2.enableEvaluation;
         var scorePubStatus = parseInt(
@@ -2537,6 +2557,7 @@ function apiExtractHomework(input, course) {
           checkedOff: done, manuallyCheckedOff: false,
           autoDetectedCompleted: done, completionReason: done ? 'auto' : null,
           hwPhase: apiDetectPhase(node),
+          ...(examSubmitted != null ? { examSubmitted } : {}),
           enableEvaluation: Boolean(enableEvaluation),
           usedTryCount,
           scorePubStatus,

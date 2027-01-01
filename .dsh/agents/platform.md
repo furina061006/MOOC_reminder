@@ -85,6 +85,15 @@ Body: {"termId": 1476504498}
 - 解析器是 `src/shared/next-flight.js`（纯函数）；`main.js` 只负责把含 `self.__next_f.push` 的脚本文本转给 SW。
 - 这不是公开 API，页面实现变更时可能失效；失败时只是回退到原 RPC 行为，不会报错。
 
+#### 考试提交状态（2027-01）
+
+同一份 `outline.exams[]` 里的 `parts[]`（客观题/主观题）带用户提交状态：
+
+- `parts[].submitStatus`：null/1 = 未打开/草稿，2 = 已提交；
+- `parts[].usedTryCount`：`submitStatus` 缺失时的后备（>0 = 已提交）。
+
+**不能只看顶层 `exam.status`**。2027-01-01 的真实 `/exams` 页面快照中，顶层是 `status: "submitted"`，但客观题的 `submitStatus` 和 `usedTryCount` 都是 0，页面渲染「前往作答」。平台自己的考试卡片 JS（同一构建的 chunk）判定顺序也是 `part.submitStatus` → `part.usedTryCount` → 顶层 `status` 兜底，且 `submitStatus` 存在时优先于 `usedTryCount`。提取器只采用 part 级信号：全部子卷都明确已提交才算完成，任一子卷明确未提交算未完成，任一子卷缺信号保持未知（纯函数见 `src/shared/exam-status.js` 的 `resolveExamSubmission`）。
+
 ### 辅助端点: getOpenHomeworkInfo.rpc
 
 ```

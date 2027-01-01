@@ -52,6 +52,7 @@ badge-refresh alarm（12h）→ checkForUpdates()
 - 网页 DOM/API 改版可能导致选择器/端点失效
 - 不支持跨设备同步 (chrome.storage.local 是设备本地)
 - 互评完成依赖页面内部 DWR 接口；接口改版、登录态异常或读不到用户 id 时退回「手动确认」
+- 新版普通课程考试的自动检测依赖页面内联 Flight 数据中的 `parts[].submitStatus` / `usedTryCount`；旧版、SPOC 或字段缺失时退回「手动确认」
 - `NTESSTUDYSI` 是 HttpOnly cookie，需 chrome.cookies API 读取
 - 依赖 CSRF 的 termDto RPC 需由 content script 发起同源 XHR；互评状态 DWR 按显式 `(testId, userId)` 查询，由 SW 直接 `fetch`，且必须显式带 `Origin: https://www.icourse163.org`（扩展默认 Origin 会被 403）
 - SPOC 页面 `getOpenHomeworkInfo.rpc` 不可用，缺少 submitStatus 补充字段

@@ -18,6 +18,8 @@
  * DOM scraper regardless of icourse163's internal id scheme.
  */
 
+import { resolveExamSubmission } from './exam-status.js';
+
 export const ICOURSE_ORIGIN = 'https://www.icourse163.org';
 export const CSRF_COOKIE_NAME = 'NTESSTUDYSI';
 
@@ -363,9 +365,13 @@ export function extractHomeworkFromTermDto(input, course) {
           || (explicitExam ? parseInt(firstPartNumber(node, ['usedTryCount']), 10) : 0) || 0;
         const submitted = usedTryCount > 0 && (nType === 3 || nType === 6);
         const inPeerReview = phase === 'peerreview';
-        const done = (score != null && totalScore != null && score > 0)
+        // 新版普通课程考试：平台自己的卡片判定优先看每个子卷的
+        // submitStatus / usedTryCount（不认顶层 status，见 exam-status.js）。
+        const examSubmitted = isExamNode ? resolveExamSubmission(node) : null;
+        const legacyDone = (score != null && totalScore != null && score > 0)
           || (submitted && !inPeerReview)
           || hasCompletedText(node, 0);
+        const done = examSubmitted != null ? examSubmitted : legacyDone;
         const testId = nt2.id != null ? String(nt2.id) : (node.testId != null ? String(node.testId) : '');
         const enableEvaluation = node.enableEvaluation != null ? node.enableEvaluation : nt2.enableEvaluation;
         const scorePubStatus = parseInt(
@@ -393,6 +399,7 @@ export function extractHomeworkFromTermDto(input, course) {
           autoDetectedCompleted: done,
           completionReason: done ? 'auto' : null,
           hwPhase: phase,
+          ...(examSubmitted != null ? { examSubmitted } : {}),
           enableEvaluation: Boolean(enableEvaluation),
           usedTryCount,
           scorePubStatus,

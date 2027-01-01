@@ -1325,7 +1325,95 @@ test('PAGE_RSC_DATA adds exams from the new learn shell Flight payload', async (
   assert.ok(exam, 'the exam must be stored');
   assert.equal(exam.type, 'exam');
   assert.equal(exam.checkedOff, false);
+  assert.equal(exam.examSubmitted, false, 'part submitStatus/usedTryCount is the source of truth, not top-level status');
   assert.equal(new Date(exam.deadline).getTime(), deadline, 'deadline keeps the epoch value');
+});
+
+test('exam submission from Flight survives later DTO payloads without parts', async () => {
+  h.storageData.set('homework_items', []);
+  h.storageData.delete('dismissed_completed_uids');
+  const deadline = new Date('2027-01-07T23:30:00').getTime();
+  const course = {
+    courseId: 'NEU-1002822009', termId: '1488060444', courseName: '概率论与数理统计',
+    schoolName: '东北大学', courseType: 'mooc'
+  };
+  seedCourses([course]);
+
+  const outline = {
+    termId: '1488060444', courseId: '1002822009', chapters: [],
+    exams: [{
+      id: '1233328284', name: '期末考试', taskType: 'exam', nodeType: 'legacy-exam',
+      status: 'submitted', deadline, totalScore: 100,
+      parts: [{ id: '1258593956', name: '客观题', deadline, submitStatus: 2, usedTryCount: 1 }]
+    }]
+  };
+  const flight = '14:["$","$L21",null,{"outline":' + JSON.stringify(outline) + '}]';
+  const script = 'self.__next_f.push([1,' + JSON.stringify(flight) + '])';
+  await sendMessage({ type: 'PAGE_RSC_DATA', course, text: script });
+
+  let exams = h.storageData.get('homework_items').filter((i) => i.type === 'exam');
+  assert.equal(exams.length, 1);
+  assert.equal(exams[0].checkedOff, true);
+  assert.equal(exams[0].examSubmitted, true);
+  assert.equal(exams[0].completionReason, 'auto');
+
+  // chapter.exam from the older DTO shape has no parts. It must not flip the
+  // exam back to unfinished just because it cannot see the submission state.
+  for (let i = 0; i < 2; i++) {
+    await sendMessage({
+      type: 'COURSE_API_DATA',
+      course,
+      rawData: { result: { mocTermDto: { chapters: [{
+        id: '1252504312', name: '期末考试', nodeType: 'legacy-exam', examId: '1233328284',
+        contentType: 2, lessons: [],
+        exam: {
+          id: '1233328284', name: '2026-2027学年秋季学期期末试卷',
+          deadline, totalScore: 100, contentType: 6
+        }
+      }] } } }
+    });
+  }
+
+  exams = h.storageData.get('homework_items').filter((i) => i.type === 'exam');
+  assert.equal(exams.length, 1);
+  assert.equal(exams[0].checkedOff, true);
+  assert.equal(exams[0].examSubmitted, true);
+});
+
+test('an exam explicitly reported unsubmitted can revert an earlier auto completion', async () => {
+  h.storageData.set('homework_items', []);
+  h.storageData.delete('dismissed_completed_uids');
+  const deadline = new Date('2027-01-07T23:30:00').getTime();
+  const course = {
+    courseId: 'NEU-1002822009', termId: '1488060444', courseName: '概率论与数理统计',
+    schoolName: '东北大学', courseType: 'mooc'
+  };
+  seedCourses([course]);
+  h.storageData.set('homework_items', [{
+    uid: 'NEU-1002822009_tid1488060444_ch_le_hw1233328284',
+    courseId: course.courseId, termId: course.termId, title: '期末考试', type: 'exam',
+    examId: '1233328284', homeworkId: '1233328284', deadline: new Date(deadline).toISOString(),
+    checkedOff: true, manuallyCheckedOff: false, autoDetectedCompleted: true,
+    completionReason: 'auto', status: 'completed', examSubmitted: true, apiCompleted: true,
+    firstSeen: '2026-12-01T00:00:00.000Z'
+  }]);
+
+  const outline = {
+    termId: '1488060444', courseId: '1002822009', chapters: [],
+    exams: [{
+      id: '1233328284', name: '期末考试', taskType: 'exam', nodeType: 'legacy-exam',
+      status: 'submitted', deadline, totalScore: 100,
+      parts: [{ id: '1258593956', name: '客观题', deadline, submitStatus: 0, usedTryCount: 0 }]
+    }]
+  };
+  const flight = '14:["$","$L21",null,{"outline":' + JSON.stringify(outline) + '}]';
+  const script = 'self.__next_f.push([1,' + JSON.stringify(flight) + '])';
+  await sendMessage({ type: 'PAGE_RSC_DATA', course, text: script });
+
+  const exam = h.storageData.get('homework_items').find((i) => i.type === 'exam');
+  assert.equal(exam.examSubmitted, false);
+  assert.equal(exam.checkedOff, false);
+  assert.equal(exam.status, 'unfinished');
 });
 
 test('the same exam arriving from term DTO and Flight data is stored once', async () => {
