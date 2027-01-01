@@ -151,17 +151,90 @@
     return { text: spocText(btn), disabled: disabled };
   }
 
+  var spocCardDetailCache = {};
+  var spocReportInFlight = null;
+
+  function spocCardHasDetail(card) {
+    return !!(card.querySelector('.hxSoQ') || spocText(card).indexOf('有效提交次数') !== -1);
+  }
+
+  function spocCardHeader(card) {
+    // 新版卡片的标题在 .fBcjZ；点标题会冒泡到卡片的展开/收起处理。
+    return card.querySelector('.fBcjZ') || card.firstElementChild || null;
+  }
+
+  function collectNewSpocCards() {
+    var cards = [];
+    try {
+      var seen = [];
+      function add(card) {
+        if (!card || seen.indexOf(card) !== -1) return;
+        seen.push(card);
+        cards.push(card);
+      }
+      var byClass = document.querySelectorAll('.fIbzU');
+      for (var i = 0; i < byClass.length; i++) add(byClass[i]);
+      // .fBcjZ 是新版考试标题；向上找最近的数字 id 容器，类名变化时仍能找到卡片。
+      var titles = document.querySelectorAll('.fBcjZ');
+      for (var j = 0; j < titles.length; j++) {
+        var node = titles[j];
+        while (node && node !== document.body) {
+          if (node.id && /^\d+$/.test(node.id)) { add(node); break; }
+          node = node.parentElement;
+        }
+      }
+    } catch { /* ignore */ }
+    return cards;
+  }
+
+  function waitForSpocCardDetails(cards, timeoutMs) {
+    return new Promise(function (resolve) {
+      var start = Date.now();
+      (function check() {
+        var allReady = true;
+        for (var i = 0; i < cards.length; i++) {
+          if (!spocCardHasDetail(cards[i])) { allReady = false; break; }
+        }
+        if (allReady || Date.now() - start >= timeoutMs) { resolve(allReady); return; }
+        setTimeout(check, 120);
+      })();
+    });
+  }
+
   /**
    * SPOC 考试列表的提交证据有两种：
    *   - 旧版/源课程卡片：.j-status 的「答案已成功提交…」；
    *   - 新版卡片（2026-10 改版）：.hxSoQ 里的「有效提交次数：1/1」。
    *
+   * 新版卡片默认折叠时 DOM 里根本没有 .hxSoQ / 有效提交次数（React 条件渲染），
+   * 因此先点标题展开卡片、等详情渲染后读取，再恢复折叠。只点标题，不点
+   * 「进入考试」。读到的证据按数字卡片 id 缓存在内存里，同一页面的后续重试
+   * 不再重复点击，也避免 SW 的周期探测反复闪烁页面。
+   *
    * 两种结构都没有 .u-examInfoItem（真实页面的旧版源课程卡片也没有），所以
-   * 不能再用它做门槛。只提取卡片级原始证据，判定规则留在 SW 的纯函数里。
-   * 新版卡片的 .fIbzU 是 CSS module 哈希类，改版可能变化：另外按「数字考试 id
-   * + 有效提交次数」扫描一次，作为类名变化时的兜底。
+   * 不能再用它做门槛。新版卡片的 .fIbzU 是 CSS module 哈希类：除了按类名，
+   * 还会从 .fBcjZ 标题向上找数字 id 容器，兼容类名变化。
    */
-  function readSpocExamStatuses() {
+  async function readSpocExamStatuses() {
+    var expanded = [];
+    try {
+      var newCards = collectNewSpocCards();
+      for (var n = 0; n < newCards.length; n++) {
+        var card = newCards[n];
+        if (spocCardHasDetail(card)) continue;
+        if (card.id && spocCardDetailCache[card.id]) continue;
+        var header = spocCardHeader(card);
+        if (!header) continue;
+        header.click();
+        expanded.push({ id: card.id || '', card: card });
+      }
+      if (expanded.length > 0) {
+        var targets = [];
+        for (var t = 0; t < expanded.length; t++) targets.push(expanded[t].card);
+        await waitForSpocCardDetails(targets, 2000);
+      }
+    } catch { /* ignore */ }
+
     var exams = [];
     var seen = {};
     var seenCards = [];
@@ -174,6 +247,14 @@
       var statusText = readSpocCardStatusText(card);
       var validSubmissionText = readSpocCardValidSubmissionText(card);
       var button = readSpocCardButton(card);
+      var cached = card.id && spocCardDetailCache[card.id];
+      if (cached) {
+        if (!statusText) statusText = cached.statusText || '';
+        if (!validSubmissionText) validSubmissionText = cached.validSubmissionText || '';
+        if (!button.text) {
+          button = { text: cached.buttonText || '', disabled: !!cached.buttonDisabled };
+        }
+      }
       var key = [title, statusText, button.text, button.disabled, validSubmissionText].join('|');
       if (seen[key]) return;
       seen[key] = true;
@@ -190,15 +271,47 @@
       var legacyCards = document.querySelectorAll('.u-quizHwListItem');
       for (var i = 0; i < legacyCards.length; i++) addCard(legacyCards[i]);
 
-      var newCards = document.querySelectorAll('.fIbzU');
-      for (var j = 0; j < newCards.length; j++) addCard(newCards[j]);
+      var currentNewCards = collectNewSpocCards();
+      for (var j = 0; j < currentNewCards.length; j++) addCard(currentNewCards[j]);
 
       var idCards = document.querySelectorAll('[id]');
       for (var k = 0; k < idCards.length; k++) {
-        var card = idCards[k];
-        if (!/^\d+$/.test(card.id || '')) continue;
-        if (spocText(card).indexOf('有效提交次数') === -1) continue;
-        addCard(card);
+        var idCard = idCards[k];
+        if (!/^\d+$/.test(idCard.id || '')) continue;
+        if (spocText(idCard).indexOf('有效提交次数') === -1) continue;
+        addCard(idCard);
+      }
+
+      // 记下展开后读到的证据（按考试 id），供同一页面的后续上报复用；
+      // 然后恢复折叠，避免自动检测把页面长期改变。
+      var afterNewCards = collectNewSpocCards();
+      for (var c = 0; c < afterNewCards.length; c++) {
+        var current = afterNewCards[c];
+        var valid = readSpocCardValidSubmissionText(current);
+        var status = readSpocCardStatusText(current);
+        if (current.id && (valid || status)) {
+          var currentButton = readSpocCardButton(current);
+          spocCardDetailCache[current.id] = {
+            statusText: status,
+            validSubmissionText: valid,
+            buttonText: currentButton.text,
+            buttonDisabled: currentButton.disabled
+          };
+        }
+      }
+    } catch { /* ignore */ }
+
+    try {
+      for (var e = 0; e < expanded.length; e++) {
+        var entry = expanded[e];
+        var cardNow = entry.id
+          ? (document.getElementById(entry.id) || entry.card)
+          : entry.card;
+        if (!cardNow || !document.contains(cardNow)) continue;
+        // 只有确实展开出详情的卡片才收起；点击失败时不要反而把它展开。
+        if (!spocCardHasDetail(cardNow)) continue;
+        var headerNow = spocCardHeader(cardNow);
+        if (headerNow) headerNow.click();
       }
     } catch { /* ignore */ }
     return exams;
@@ -207,26 +320,37 @@
   async function reportSpocExamStatuses() {
     var meta = parseCourseUrl(window.location.href);
     if (!meta || !meta.isSpoc || !meta.courseId) return false;
-    var exams = readSpocExamStatuses();
-    if (!exams.length) return false;
-    var realTid = '';
-    try { realTid = document.documentElement.getAttribute('data-mooc-real-termid') || ''; } catch { /* ignore */ }
+    // 展开折叠卡片最多要等 2 秒。多个触发点（页面加载 / 3 秒重试 / 批量 API /
+    // REQUEST_COURSE_LINKS）可能重叠，共用同一个进行中的 Promise，避免同一张
+    // 卡片被双击展开又收起。
+    if (spocReportInFlight) return spocReportInFlight;
+    spocReportInFlight = (async function () {
+      try {
+        var exams = await readSpocExamStatuses();
+        if (!exams.length) return false;
+        var realTid = '';
+        try { realTid = document.documentElement.getAttribute('data-mooc-real-termid') || ''; } catch { /* ignore */ }
+        await chrome.runtime.sendMessage({
+          type: 'PAGE_SPOC_EXAMS',
+          courseId: meta.courseId,
+          // SPOC 页面同时有路由 term（老师/新版考试）和真实 term（源课程内容）。
+          // 两个 term 下都可能出现同名考试，必须一起交给 SW 才能都匹配到条目。
+          termId: realTid || '',
+          routeTermId: meta.termId || '',
+          // 记录派发页面的 hash 路由，日志里能直接看出是内容页还是考试页。
+          pageUrl: window.location.href,
+          exams: exams
+        });
+        return true;
+      } catch (e) {
+        console.debug('[MOOC Reminder] SPOC exam status report failed:', e.message);
+        return false;
+      }
+    })();
     try {
-      await chrome.runtime.sendMessage({
-        type: 'PAGE_SPOC_EXAMS',
-        courseId: meta.courseId,
-        // SPOC 页面同时有路由 term（老师/新版考试）和真实 term（源课程内容）。
-        // 两个 term 下都可能出现同名考试，必须一起交给 SW 才能都匹配到条目。
-        termId: realTid || '',
-        routeTermId: meta.termId || '',
-        // 记录派发页面的 hash 路由，日志里能直接看出是内容页还是考试页。
-        pageUrl: window.location.href,
-        exams: exams
-      });
-      return true;
-    } catch (e) {
-      console.debug('[MOOC Reminder] SPOC exam status report failed:', e.message);
-      return false;
+      return await spocReportInFlight;
+    } finally {
+      spocReportInFlight = null;
     }
   }
 
@@ -464,11 +588,12 @@
           // 每次被抓取询问时都顺带试一次：用户可能在扩展重载前就打开了页面，
           // 页面加载时的首次上报已经错过。
           .then(function (reported) {
-            return reportEmbeddedOutline()
-              .then(function () { return reportSpocExamStatuses(); })
-              .then(function () { return reported; });
+            // SW 对每个页面的存活探测只等 1.5 秒；展开折叠的 SPOC 考试卡片
+            // 可能还要再等 2 秒。先送回存活应答，慢的 DOM/API 上报在后台补做。
+            try { sendResponse({ success: reported }); } catch { /* port closed */ }
+            reportEmbeddedOutline().catch(function () { /* non-fatal */ });
+            reportSpocExamStatuses().catch(function () { /* non-fatal */ });
           })
-          .then(function (reported) { try { sendResponse({ success: reported }); } catch { /* port closed */ } })
           .catch(function () { try { sendResponse({ success: false }); } catch { /* port closed */ } });
         return true;
       }

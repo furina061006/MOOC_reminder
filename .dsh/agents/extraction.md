@@ -104,21 +104,22 @@ function apiDetectPhase(node) {
 
 标题优先级：新版 `.fBcjZ` → `.u-examInfoItem .j-name` → `.j-name.tname` → `.tname` → 外层 `.j-name`。大学物理（二）的真实卡片同时有外层「期末考试」和内层「慕课期末考试」，如果先取外层，状态文本虽能分类但标题匹配不到存储条目，`PAGE_SPOC_EXAMS` 会显示 `classified > 0` 而 `updated: 0`。
 
-新版卡片（`.fIbzU` 是 CSS module 哈希类，可能随改版变化；当前页面为 `#j-new-exam-card` 下数字 id 的卡片）：
+新版卡片（`.fIbzU` 是 CSS module 哈希类，可能随改版变化；当前页面为 `#j-new-exam-card` 下数字 id 的卡片）。**默认折叠时 DOM 里只有头部，`.hxSoQ` / 「有效提交次数」要展开后才由 React 渲染**：
 
 ```
 #j-new-exam-card
   .fIbzU#1253331006
     .fBcjZ                 → 「期中考试」
     .r77A_                 → 「评分阶段」（阶段，不是提交证据）
-    .hxSoQ                 → 「有效提交次数：1/1」
+    .hxSoQ                 → 「有效提交次数：1/1」（只在展开后存在）
 ```
 
 - content script 只在 SPOC 页面读取两类卡片，发送 `PAGE_SPOC_EXAMS {courseId, termId, routeTermId, pageUrl, exams[]}`；`termId` 取 `data-mooc-real-termid`（源课程 term），`routeTermId` 取地址栏 `?tid=`（老师/新版考试所在 term），`pageUrl` 用于日志区分内容页/考试页。**两个 term 都可能存同名考试，SW 必须两个都匹配**。
-- 新版卡片按 `.fIbzU` 读取；若哈希类名变了，再按「数字考试 id + 卡片文本含 `有效提交次数`」兜底扫描。旧版卡片不再要求 `.u-examInfoItem`。
+- 新版卡片读取前会先检查是否有详情（`.hxSoQ` 或文本含 `有效提交次数`）；没有就**只点标题**展开，等详情渲染（最多 2 秒）后读取，再点标题恢复折叠。只点标题，不点「进入考试」。读到的证据按数字卡片 id 缓存在 content script 内存中，同一页面的 3 秒重试/周期探测直接复用，不重复闪烁。
+- 新版卡片按 `.fIbzU` 读取；若哈希类名变了，再从 `.fBcjZ` 标题向上找最近的数字 id 容器（以及「数字考试 id + 卡片文本含 `有效提交次数`」）兜底扫描。旧版卡片不再要求 `.u-examInfoItem`。
 - SW 用纯函数 `classifySpocExamStatus(statusText, buttonText, buttonDisabled, validSubmissionText)` 分类：`.j-status` 明确「已成功提交/已提交/已完成/查看成绩」或「有效提交次数」> 0 → true；明确未提交/未开始或 `有效提交次数：0` → false；只有禁用的「进入考试」等不足以判定 → null。正向证据优先于过期的负向文案。
 - 只更新 `type: 'exam'` 且 courseId/title/termId 匹配（源 term 或路由 term 任一）的条目；写 `examSubmitted` + `examSubmittedSource: 'spoc-dom'`。已被 API/parts 明确写入过的 `examSubmitted` 不被 DOM 覆盖。
-- 页面加载后、批量 API 返回后各上报一次，并在加载 3 秒后重试一次（等待后台刷新创建条目）。DOM 明确完成后，后续旧 DTO 没有 `examSubmitted` 时由 `preserveExamCompletion` 保留。
+- 页面加载后、批量 API 返回后各上报一次，并在加载 3 秒后重试一次（等待后台刷新创建条目）。`REQUEST_COURSE_LINKS` 的存活应答先返回，SPOC DOM 上报异步补做，避免展开卡片的等待超过 SW 的 1.5 秒页面探测上限。DOM 明确完成后，后续旧 DTO 没有 `examSubmitted` 时由 `preserveExamCompletion` 保留。
 
 ### Popup 标签
 
