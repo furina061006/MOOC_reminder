@@ -88,7 +88,7 @@ function apiDetectPhase(node) {
 
 **限制**：DWR 是平台页面内部接口，改版可能失效；失效时只是退回原来的「手动确认」行为，不会误标完成。
 
-### 旧版/新版 SPOC 考试 DOM 状态
+### 旧版/新版 SPOC 考试状态（API + DOM）
 
 旧版 SPOC（如大学物理（二）的「源课程内容」）的提交状态既可以从 `getLastLearnedMocTermDto` 内层 test 的 `userSubmitStatus` 读取（平台卡片就是读这个字段显示「答案已成功提交」），也可以在展开后的页面卡片上读 `.j-status`；2026-10 改版后的考试卡片（如模拟电子技术基础）则用「有效提交次数」和「查看答卷」链接。主 DTO 的考试节点可能没有 `usedTryCount`；仅凭总分 `score` 不能判定，但旧版 `userSubmitStatus` 是明确的 API 证据（见下）。
 
@@ -131,7 +131,7 @@ function apiDetectPhase(node) {
 | 互评窗口内、状态未知（`peerReviewDone` 非 boolean） | `手动确认`(琥珀色) + `互评中`(黄色) |
 | 互评窗口内、DWR 已查得结果（`peerReviewDone` 为 boolean） | `自动检测`(绿色) + `互评中`(黄色)；`peerReviewDone === true` 时已完成并归入已完成列表 |
 | 考试：`examSubmitted` 为 boolean | `自动检测`(绿色) |
-| 考试：无 `examSubmitted`（旧版/SPOC 页面也没有明确状态，或缺少 parts 字段） | `手动确认`(琥珀色) |
+| 考试：无 `examSubmitted`（parts、旧版 API、新版 SPOC API 与页面都没有明确状态） | `手动确认`(琥珀色) |
 | 其他所有自动判定 | `自动检测`(绿色) |
 
 ### contentType 优先级

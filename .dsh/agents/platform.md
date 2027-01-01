@@ -133,7 +133,7 @@ scriptSessionId=${scriptSessionId}
 - **2027-01-01 Quark 实测**：SW 直连两次互评查询均未得到可用结果（Console：`互评状态查询：2 份待查，成功 0 份`），而同一个用户 id/报文用 curl 请求返回正常。现在优先经发送 API 数据的那个标签页的内容脚本做**同源 fetch**（`EVALUATE_DWR_FETCH`；浏览器自动带课程站 Origin，不手动设置），SW 直连保留为无标签页/代理失败时的后备。Console 会打印 `互评状态查询 userId 来源：内容脚本页面|SW 回退`，直连失败时打印 HTTP 状态；内容脚本同源回包中的原始 DWR 文本仍由 SW 的 `parseEvaluateStatusResponse()` 解析。
 - 无标签页（后台刷新且没有可代理页面）时仍由 SW 直连并抓取课程页 HTML 解析 userId；`host_permissions` 已含 icourse163，并发上限 4、超时 15 秒。
 
-### SPOC 考试状态: 页面 `.j-status` 与「有效提交次数」
+### SPOC 考试状态: `userSubmitStatus`、页面 `.j-status` 与「有效提交次数」
 
 旧版 SPOC（大学物理（二）等）的「源课程内容」考试列表是服务端渲染的；2026-10 改版后的考试卡片（模拟电子技术基础等）改成「有效提交次数」行：
 
@@ -230,5 +230,29 @@ switchPageCount
 - `submitStatus`: null=未打开, 1=草稿, 2=已提交 — **只追作业提交，不追互评完成**
 - `aid`: attempt/answer ID
 - `startTime`: 用户开始作答时间
+
+### SPOC 旧版源课程考试 test 层（chapter.exam.objectTest / subjectTest）
+
+```
+name, contentType, deadline, examId, userSubmitStatus, userEffectStatus,
+objTotalScore, sbjTotalScore, usedTryCount, scorePubStatus, ...
+```
+
+- `userSubmitStatus`: 1=草稿, 2=已提交（平台常量 `HW_STATUS_SUBMITTED = 2`）
+- `userEffectStatus`: 0=`QUIZ_SUBMIT_VALID`；客观题（有 `objTotalScore`）只有 `userSubmitStatus === 2 && userEffectStatus !== 0` 才显示已提交分支
+- 主观题只看 `userSubmitStatus`；外层考试节点的 `objectTest` / `subjectTest` 子项必须全部满足
+- 旧版源课程 DTO 的 `usedTryCount` 常为 0，`score` 是总分，都不是可靠完成信号
+
+### 新版 SPOC 考试卡（getNewExamList.rpc result[]）
+
+```
+id, chapterId, name, deadline, usedTryCount, tryTime,
+scorePubStatus, totalAnswerformInfoDtoList, examType, ...
+```
+
+- 请求体只有 `{termId}`；响应的 `result[]` 是考试卡数据
+- `usedTryCount` 即页面「有效提交次数」，> 0 视为已提交
+- 该字段不在 `getLastLearnedMocTermDto` 的考试节点里；插件在 BATCH 时合并
+- 节点身份通过 `id` / `chapterId` / `name` 与 term DTO 的考试条目匹配
 
 ---

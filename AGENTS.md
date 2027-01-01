@@ -1,6 +1,6 @@
 # MOOC Reminder — 项目索引（智能体入口）
 
-Chrome / Edge（Chromium 内核）Manifest V3 扩展，自动追踪中国大学MOOC (icourse163.org) 的未完成作业与考试。
+Chrome / Edge（Chromium 内核）Manifest V3 扩展，自动追踪中国大学MOOC (icourse163.org) 的未完成作业与考试，并自动检测测验、互评与考试的提交/完成状态。
 **无后端**：所有数据只存在于用户自己的 `chrome.storage.local`，不外传。
 
 > [!IMPORTANT]
@@ -16,6 +16,7 @@ Chrome / Edge（Chromium 内核）Manifest V3 扩展，自动追踪中国大学M
 5. **绝不递归进 `node.test`**：它自带 `name` / `type` / `deadline`，会把同一份作业再提取一遍。→ 不变量 15
 6. **私密数据不进 git**：`element.txt`、`*.har`、`dto*.json`、`*-report.json`、任何 AI/工具的本机配置。仓库是公开的，有测试守着（别用 `git add -f` 绕过）。
 7. **别猜门槛**：某门课抓不到时先按排查流程拿证据，不要靠放宽类型门槛「修掉」症状。→ [排查](.dsh/agents/troubleshooting.md)
+8. **发版别漏版本与 tag**：`manifest.json` 与 `package.json` 两处版本号同步；`v*` annotated tag 必须打在 `main` 上含该版本号的提交，并**连同分支一起推送**才会发 Release；以远端 tag 和 Release 两样都在为准。→ [发版流程](.dsh/agents/operations.md)
 
 ## 路由表：要做什么 → 先读什么
 
@@ -29,7 +30,7 @@ Chrome / Edge（Chromium 内核）Manifest V3 扩展，自动追踪中国大学M
 | 动数据结构 / storage / 数据流 / 消息协议 | [`.dsh/agents/data-model.md`](.dsh/agents/data-model.md) + [`.dsh/agents/architecture.md`](.dsh/agents/architecture.md) |
 | 改代码前逐条核对不变量 | [`.dsh/agents/invariants.md`](.dsh/agents/invariants.md) |
 | 发版、打包、CI、Issue/PR 模板、已知限制 | [`.dsh/agents/operations.md`](.dsh/agents/operations.md) |
-| 改用户能看到的文档 / 文案 | [`docs/`](docs/)（功能、FAQ、隐私、贡献者）+ 必要时 `.dsh/logs/changelog.md` |
+| 改用户能看到的文档 / 文案 | [`README.md`](README.md) + [`docs/`](docs/)（功能、FAQ、隐私、贡献者）+ 必要时 `.dsh/logs/changelog.md` |
 | 写 / 改 Markdown 文档（加粗、引号、行内代码等写法） | [`.dsh/agents/writing.md`](.dsh/agents/writing.md) |
 | 想知道「为什么这么改」「踩过什么坑」 | [`.dsh/logs/README.md`](.dsh/logs/README.md)（日志索引；用户可感知的变化在 `changelog.md`） |
 | 排查「整个扩展在某个页面上失效」（注入 / 挂载 / 路由 / 显隐）、想借鉴历史教训 | [`.dsh/agents/ginsmooc.md`](.dsh/agents/ginsmooc.md)（**教训文档**，非本项目功能事实） |
@@ -55,4 +56,5 @@ Chrome / Edge（Chromium 内核）Manifest V3 扩展，自动追踪中国大学M
 - `.dsh/logs/changelog.md` — 面向用户的完整更新记录
 - `.dsh/logs/architecture.md` — 2026-09-01 的完整架构快照（**历史存档**；现行事实见 `.dsh/agents/`）
 - `CONTRIBUTING.md` — 参与开发前先看
+- `tests/TEST-CHECKLIST.md` — 浏览器手动验收清单（自动测试覆盖不到的交互）
 - `.github/ISSUE_TEMPLATE/` — Bug / 功能建议表单

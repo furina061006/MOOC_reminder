@@ -128,11 +128,13 @@ npx web-ext run --source-dir . --target chromium
 #    同时把 changelog 的「## 未发布」改成「## {version}（{date}）」
 # 2. 在 dsh 上提交 release: {version}，然后合并 dsh → main（需用户许可，见文首约定）
 # 3. 在 main 上打同版本 tag，并把「分支 + tag」一起推 —— 推 tag 这一步才触发发版
-git tag -a v1.0.1 -m "MOOC Reminder 1.0.1"
-git push origin main v1.0.1        # 显式带上 tag；裸 git push 只推分支
+git tag -a v1.3.0 -m "MOOC Reminder 1.3.0"
+git push origin main v1.3.0        # 显式带上 tag；裸 git push 只推分支
+# 本机 SSH 被 GitHub 拒绝时，用 HTTPS + 凭据助手：
+# git push https://github.com/furina061006/MOOC_reminder.git main v1.3.0
 
 # 4. 推完立刻自检：远端确实有 tag（空输出 = 没推上去）
-git ls-remote --tags origin | grep v1.0.1
+git ls-remote --tags origin | grep v1.3.0
 ```
 
 **2026-10-19 的教训：`git push` 不会推 tag。** v1.2.0 的 tag 10-16 就在本地建好了，但当时只
@@ -144,8 +146,9 @@ git ls-remote --tags origin | grep v1.0.1
 
 **发版后核对，别只看 Actions 的 run 状态**：
 
-- `git ls-remote --tags origin | grep v1.2.0` —— 远端 tag；
-- `gh release view v1.2.0` 或 Release 页面 —— 附件 `mooc-reminder-v1.2.0.zip` 在不在；
+- `git ls-remote --tags origin | grep v1.3.0` —— 远端 tag；
+- `gh release view v1.3.0` 或 Release 页面 —— 附件 `mooc-reminder-v1.3.0.zip` 在不在；没有 `gh` 时可用
+  `curl -sSf https://api.github.com/repos/furina061006/MOOC_reminder/releases/tags/v1.3.0` 查询 Release；
 - 2026-10-19 当天 GitHub Actions 处于 `degraded_performance`，发版 workflow 的 run 在 API 里
   一直显示 `queued`、job 没有 runner，但 Release 其实在推 tag 后 33 秒就建好了（附件已上传）。
   **run 状态会骗人，Release 不会**；
@@ -163,7 +166,8 @@ workflow 也只比对 tag 与 manifest —— 漏改 `package.json` 不会报错
 
 **tag 用 annotated（`git tag -a`）**，与既有的 `v1.1.0` 保持一致（`git cat-file -t v1.1.0` → `tag`）。
 tag 必须打在 **main 上那个含该版本号的提交**上，所以顺序只能是「改版本 → 合 main → 在 main 上打 tag」；
-打完之后这一版就不要再往 main 加提交（要改就删 tag 重打，见下）。
+打完 tag 后这一版的代码和版本号不要再改（要改就删 tag 重打，见下）。发布结果只补写
+`.dsh/logs/` 记录，不改变 tag 与发布包（1.2.2 的 `e6a03fd` 是先例）。
 
 发版 workflow 失败时（tag 已推上去）：修好 → 提交 → 合 main → **删掉旧 tag 再重打**，同一个版本号不要发第二次：
 

@@ -121,7 +121,7 @@ Flight 的 `outline.exams[]`（短标题、UID 无章节上下文）。平台 `e
 无需重置数据。取证可看 SW Console 的 `COURSE_API_DATA` / `PAGE_RSC_DATA` 日志与 `homework_items` 里两条考试的
 `uid` / `homeworkId` / `examId`。
 
-### 互评作业 / 旧版 SPOC 考试仍显示「手动确认」（2027-01）
+### 互评作业 / SPOC 考试仍显示「手动确认」（2027-01）
 
 **互评作业**：先看条目字段（SW Console 用 `tools/diagnostics/dump-extension-state.js` 或 `chrome.storage.local.get('homework_items')`）：
 
@@ -132,15 +132,17 @@ Flight 的 `outline.exams[]`（短标题、UID 无章节上下文）。平台 `e
 
 **SPOC 考试**：大学物理（二）等页面的「慕课期末考试」旧卡片在「源课程内容」展开后有明确的
 `.j-status`（如「答案已成功提交！请耐心等待成绩公布」）；模拟电子技术基础这类新版卡片则看
-「有效提交次数」（如 `1/1`，> 0 即已提交）。DTO 里 `score` 是总分、`usedTryCount: 0` 时**仅凭这些**
-不能判定；但旧版源课程的内层 test 在 `getLastLearnedMocTermDto` 里有 `userSubmitStatus`（2=已提交），
+「有效提交次数」（如 `1/1`，> 0 即已提交），该数字由 `getNewExamList.rpc` 返回，BATCH 刷新时会
+按 term 取回并合并进 DTO；接口失败时才退回页面 DOM。旧版 DTO 里 `score` 是总分、`usedTryCount: 0` 时
+**仅凭这些**不能判定；但旧版源课程的内层 test 在 `getLastLearnedMocTermDto` 里有 `userSubmitStatus`（2=已提交），
 2027-01-01 已接入 `resolveLegacyExamSubmission()`：客观题另要求 `userEffectStatus !== 0`，主观题只看
 `userSubmitStatus`；带 `objectTest`/`subjectTest` 的外层要求所有子项都提交。这样**重新导入课程后，
 刷新不必先打开考试页**。
 旧版源课程卡片在**折叠时也没有** `.u-examInfoItem` / `.j-status`（2027-01-01 大学物理、模拟电子的折叠 HTML
 里都没有；它们是展开后由 `jst-examObjInfoItem` / `jst-examSbjInfoItem` 模板追加的），不要拿初始 DOM
 是否存在它来判断来路；`.fIbzU` 是 CSS module 哈希类。两类卡片现在都会自动点标题展开读取。
-只有**展开后仍然**没有明确状态、且 API 的 `userSubmitStatus` 也不是 2 时，才保持「手动确认」。
+只有**展开后仍然**没有明确状态、且 API 的 `userSubmitStatus` / `getNewExamList` 的 `usedTryCount`
+也都没有明确信号时，才保持「手动确认」。
 重载扩展后需要刷新课程页；考试页 DOM 是 API 缺字段时的后备，要重新读取就打开/刷新
 `SPOC 的考试列表页`（后台 API 刷新只读 DTO，不会产生 DOM 上报）。可对比
 `homework_items` 里的 `examSubmitted`、`examSubmittedSource` 与 SW Console 的

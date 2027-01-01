@@ -111,6 +111,17 @@ if (realTid && realTid !== urlTid && entryTid === urlTid) continue;
 
 xhr-hook 从请求体捕获到的是**假路由 tid**（与 URL 相同），真实 term 在 `realTid`。这条数据会把老师内容错误归属到 active term，所以留给 `batchApiFetch` 去抓：批量抓取本来就对两个 term 各发一条，功能上没有缺口。丢掉它只影响「首次打开该页那一瞬间」的即时性。**若要改，必须同时改 `sendTid`**（让路由 term 的数据带自己的 tid 入库），否则会构造出错误的 UID。
 
+### SPOC 考试状态来源（2027-01）
+
+| 位置 | API 证据 | 页面兜底 |
+| --- | --- | --- |
+| 源课程旧版考试（如「慕课期末考试」） | `getLastLearnedMocTermDto` 内层 test 的 `userSubmitStatus`（2=已提交；客观题另看 `userEffectStatus`） | 展开后的 `.j-status` |
+| 路由 term 新版考试卡（如「期中考试」） | `courseBean.getNewExamList.rpc` 的 `usedTryCount`（BATCH 时按 term 取回并合并进 DTO） | 展开后的「有效提交次数」 |
+
+两个 term（源课程真实 term 与路由 term）都要参与匹配。优先用 API 证据，拿不到时才用页面 DOM；
+因此重新导入/清空数据后只需刷新 API，不用先打开考试页。实现与字段见
+[platform.md](platform.md) 的 SPOC 考试段落和 [extraction.md](extraction.md) 的「旧版/新版 API」条目。
+
 ### 涉及文件
 
 - `src/content/spoc-tid-bridge.js` — WAR 脚本，页面上下文读 window.moocTermDto.id

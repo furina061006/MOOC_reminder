@@ -27,4 +27,4 @@
 
 ## 关于 AI
 
-> 本插件 99.99% 的代码贡献依靠 Vibe Coding（Claude Code / deepseek harness + DeepSeek API）。
+> 本插件 99.99% 的代码贡献依靠 Vibe Coding（Claude Code / DeepSeek Harness + DeepSeek API）。

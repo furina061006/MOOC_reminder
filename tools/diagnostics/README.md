@@ -3,7 +3,7 @@
 这两段脚本用于排查「某门课的条目抓不到 / 抓不全」。它们**不参与扩展运行**，
 也不会被发布包收录（`release.yml` 只打包 `manifest.json`、`src/`、`README.md`、`LICENSE`）。
 
-先读 CLAUDE.md 的「抓不到 / 抓不全条目」排查流程，再按需运行下面的脚本。
+先读仓库根目录 `AGENTS.md` 的路由，以及 `.dsh/agents/troubleshooting.md` 的排查流程，再按需运行下面的脚本。
 
 | 脚本 | 在哪里运行 | 回答什么问题 |
 |---|---|---|
