@@ -91,14 +91,18 @@ function apiDetectPhase(node) {
 
 旧版 SPOC（如大学物理（二）的「源课程内容」）把考试提交状态直接写在页面卡片上；2026-10 改版后的考试卡片（如模拟电子技术基础）则用「有效提交次数」和「查看答卷」链接。主 DTO 的考试节点可能没有 `usedTryCount`，不能只靠 API。
 
-旧版源课程卡片（`.u-examInfoItem` **不一定存在**，不能做门槛）：
+旧版源课程卡片（`.u-examInfoItem` **不一定存在**，不能做门槛；但存在时它带有与存储条目匹配的子考试名）：
 
 ```
 .u-quizHwListItem.eaxmListItem
-  h4.j-name                → 「期末测试」
-  a.j-examBtn              → 进入考试 / u-btn-disabled（折叠时可能没有）
-  .j-status                → 「答案已成功提交！请耐心等待成绩公布」（可能没有）
+  h4.j-name.name           → 外层卡片标题「期末考试」（可能不是存储条目的标题）
+  .u-examInfoItem
+    h4.j-name.tname        → 子考试名「慕课期末考试」（插件存储/匹配用这个）
+    a.j-examBtn            → 进入考试 / u-btn-disabled（折叠时可能没有）
+    .j-status              → 「答案已成功提交！请耐心等待成绩公布」（可能没有）
 ```
+
+标题优先级：新版 `.fBcjZ` → `.u-examInfoItem .j-name` → `.j-name.tname` → `.tname` → 外层 `.j-name`。大学物理（二）的真实卡片同时有外层「期末考试」和内层「慕课期末考试」，如果先取外层，状态文本虽能分类但标题匹配不到存储条目，`PAGE_SPOC_EXAMS` 会显示 `classified > 0` 而 `updated: 0`。
 
 新版卡片（`.fIbzU` 是 CSS module 哈希类，可能随改版变化；当前页面为 `#j-new-exam-card` 下数字 id 的卡片）：
 
@@ -110,7 +114,7 @@ function apiDetectPhase(node) {
     .hxSoQ                 → 「有效提交次数：1/1」
 ```
 
-- content script 只在 SPOC 页面读取两类卡片，发送 `PAGE_SPOC_EXAMS {courseId, termId, routeTermId, exams[]}`；`termId` 取 `data-mooc-real-termid`（源课程 term），`routeTermId` 取地址栏 `?tid=`（老师/新版考试所在 term）。**两个 term 都可能存同名考试，SW 必须两个都匹配**。
+- content script 只在 SPOC 页面读取两类卡片，发送 `PAGE_SPOC_EXAMS {courseId, termId, routeTermId, pageUrl, exams[]}`；`termId` 取 `data-mooc-real-termid`（源课程 term），`routeTermId` 取地址栏 `?tid=`（老师/新版考试所在 term），`pageUrl` 用于日志区分内容页/考试页。**两个 term 都可能存同名考试，SW 必须两个都匹配**。
 - 新版卡片按 `.fIbzU` 读取；若哈希类名变了，再按「数字考试 id + 卡片文本含 `有效提交次数`」兜底扫描。旧版卡片不再要求 `.u-examInfoItem`。
 - SW 用纯函数 `classifySpocExamStatus(statusText, buttonText, buttonDisabled, validSubmissionText)` 分类：`.j-status` 明确「已成功提交/已提交/已完成/查看成绩」或「有效提交次数」> 0 → true；明确未提交/未开始或 `有效提交次数：0` → false；只有禁用的「进入考试」等不足以判定 → null。正向证据优先于过期的负向文案。
 - 只更新 `type: 'exam'` 且 courseId/title/termId 匹配（源 term 或路由 term 任一）的条目；写 `examSubmitted` + `examSubmittedSource: 'spoc-dom'`。已被 API/parts 明确写入过的 `examSubmitted` 不被 DOM 覆盖。

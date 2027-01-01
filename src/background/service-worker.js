@@ -703,6 +703,8 @@ const MESSAGE_HANDLERS = {
       exams.length,
       'card(s) for',
       courseId,
+      'from',
+      msg.pageUrl || '?',
       '| classified:',
       classified,
       '| updated:',

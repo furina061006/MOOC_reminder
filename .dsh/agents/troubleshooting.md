@@ -138,8 +138,14 @@ CSS module 哈希类，代码另有「数字考试 id + 有效提交次数」兜
 「期末测试」既无 `.j-status` 也无有效提交次数），仍应保持「手动确认」。重载扩展后同样需要刷新课程页，
 **并且要真正打开/刷新 SPOC 的考试列表页**（后台 API 刷新只读 DTO，不会产生 DOM 上报）；
 可对比 `homework_items` 里的 `examSubmitted`、`examSubmittedSource` 与 SW Console 的
-`PAGE_SPOC_EXAMS: N card(s) … classified / updated` 日志。若 Console 完全没有这行，
+`PAGE_SPOC_EXAMS: N card(s) … from <pageUrl> | classified / updated` 日志。若 Console 完全没有这行，
 说明上报的 content script 没在 SPOC 考试页上运行，而不是新卡片没解析出来。
+
+看这行日志的三个数：
+
+- `pageUrl` 的 hash 不是考试列表路由（或卡片数远多于考试卡片数，如 2027-01-01 大学物理的 28 张）→ 当前在内容/测验页，页面上没有考试的 `.j-status`，需要真正打开「考试」栏目；
+- `classified: 0` → 页面上没有可识别的明确状态（可能不在考试页，或卡片没有 `.j-status`/有效提交次数）；
+- `classified > 0` 但 `updated: 0` → 状态读到了但未匹配到存储条目：核对日志里的卡片标题。大学物理（二）的真实卡片同时有外层 `h4.j-name`「期末考试」和内层 `.u-examInfoItem h4.j-name.tname`「慕课期末考试」，代码必须取内层（2027-01-01 修复）。
 
 ### 只抓到几条，而且名字很通用（「本周作业」这类）
 

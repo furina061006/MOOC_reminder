@@ -96,9 +96,18 @@
   }
 
   function readSpocCardTitle(card) {
-    // 课程页当前结构：新版卡 .fBcjZ，旧版卡 h4.j-name。两者都不在时从卡片
-    // 文本首段兜底，避免因为平台改了 CSS module 的哈希类名就整条丢失。
-    var selectors = ['.fBcjZ', '.j-name', '.tname', 'h1', 'h2', 'h3', 'h4'];
+    // 课程页当前结构：新版卡 .fBcjZ；旧版考试卡有两层标题——外层
+    // h4.j-name「期末考试」（卡片标题）和内层 .u-examInfoItem h4.j-name.tname
+    // 「慕课期末考试」（插件存储、与 SW 匹配时使用的子考试名）。必须先取内层，
+    // 否则会把状态写不到任何条目上。都没有时从卡片文本首段兜底。
+    var selectors = [
+      '.fBcjZ',
+      '.u-examInfoItem .j-name',
+      '.j-name.tname',
+      '.tname',
+      '.j-name',
+      'h1', 'h2', 'h3', 'h4'
+    ];
     for (var i = 0; i < selectors.length; i++) {
       var el = card.querySelector(selectors[i]);
       var text = spocText(el);
@@ -210,6 +219,8 @@
         // 两个 term 下都可能出现同名考试，必须一起交给 SW 才能都匹配到条目。
         termId: realTid || '',
         routeTermId: meta.termId || '',
+        // 记录派发页面的 hash 路由，日志里能直接看出是内容页还是考试页。
+        pageUrl: window.location.href,
         exams: exams
       });
       return true;
