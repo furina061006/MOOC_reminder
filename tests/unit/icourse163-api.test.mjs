@@ -6,7 +6,8 @@ import {
   coerceJson,
   msToLocalIso,
   buildTermDtoRequest,
-  extractHomeworkFromTermDto
+  extractHomeworkFromTermDto,
+  mergeNewExamListIntoTermDto
 } from '../../src/shared/icourse163-api.js';
 
 test('parseLearnHref extracts canonical identity from a learn link', () => {
@@ -500,6 +501,53 @@ test('old/SPOC outer exam expands objectTest/subjectTest submission state', () =
   assert.ok(inner, 'the inner objectTest should be extracted');
   assert.equal(inner.examSubmitted, true);
   assert.equal(inner.checkedOff, true);
+});
+
+test('getNewExamList usedTryCount is merged into the matching new SPOC exam', () => {
+  const deadline = new Date('2026-11-05T21:59:00').getTime();
+  const course = { courseId: 'NEU-1486374162', termId: '1488279445' };
+  const dto = {
+    result: { mocTermDto: { chapters: [{
+      id: 1253331006, name: '第1章',
+      exam: {
+        id: 1259077203, examId: 1233693854, chapterId: 1253331006,
+        name: '期中考试', contentType: 6, deadline, score: 56, usedTryCount: 0
+      }
+    }] } }
+  };
+  const newExamList = {
+    code: 0,
+    result: [{
+      id: 1233693854, chapterId: 1253331006, name: '期中考试',
+      usedTryCount: 1, tryTime: 1
+    }]
+  };
+  const merged = mergeNewExamListIntoTermDto(dto, newExamList);
+  const items = extractHomeworkFromTermDto(merged, course);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].type, 'exam');
+  assert.equal(items[0].examSubmitted, true);
+  assert.equal(items[0].usedTryCount, 1);
+  assert.equal(items[0].checkedOff, true);
+});
+
+test('getNewExamList merge never lowers an existing positive usedTryCount', () => {
+  const dto = { result: { mocTermDto: { chapters: [{
+    id: 1, exam: { id: 9, examId: 9, name: '期中考试', contentType: 6, usedTryCount: 2 }
+  }] } } };
+  const merged = mergeNewExamListIntoTermDto(dto, {
+    code: 0,
+    result: [{ id: 9, name: '期中考试', usedTryCount: 1 }]
+  });
+  assert.equal(merged.result.mocTermDto.chapters[0].exam.usedTryCount, 2);
+});
+
+test('mergeNewExamListIntoTermDto leaves non-matching payloads untouched', () => {
+  const dto = { result: { mocTermDto: { chapters: [{
+    id: 1, exam: { id: 9, name: '期中考试', contentType: 6, usedTryCount: 0 }
+  }] } } };
+  const merged = mergeNewExamListIntoTermDto(dto, { code: 0, result: [{ id: 999, name: '别的东西', usedTryCount: 1 }] });
+  assert.equal(merged, dto);
 });
 
 test('a non-exam node with examId:-1 is not promoted to an exam', () => {

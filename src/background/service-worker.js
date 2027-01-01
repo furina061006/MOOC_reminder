@@ -66,6 +66,7 @@ import {
 } from '../shared/update-check.js';
 import { extractLearnOutlines, hasUsableExam } from '../shared/next-flight.js';
 import { resolveExamSubmission, resolveLegacyExamSubmission, classifySpocExamStatus } from '../shared/exam-status.js';
+import { mergeNewExamListIntoTermDto } from '../shared/icourse163-api.js';
 import {
   NETEASE_UID_COOKIE,
   EVALUATE_DWR_URL,
@@ -544,7 +545,13 @@ const MESSAGE_HANDLERS = {
     if (!msg.course || !msg.rawData) return { success: false, error: 'Invalid payload' };
     try {
       const course = await resolveCourseForExtraction(msg.course);
-      const items = apiExtractHomework(msg.rawData, course);
+      const mergedRawData = msg.newExamRawData
+        ? mergeNewExamListIntoTermDto(msg.rawData, msg.newExamRawData)
+        : msg.rawData;
+      if (msg.newExamRawData && mergedRawData !== msg.rawData) {
+        console.log('[MOOC Reminder] New-exam list merged for', course.courseId, 'term', course.termId);
+      }
+      const items = apiExtractHomework(mergedRawData, course);
       if (items.length === 0) {
         // A successful API response can legitimately contain no assessable items.
         // It still proves the batch completed and must advance the sync timestamp.

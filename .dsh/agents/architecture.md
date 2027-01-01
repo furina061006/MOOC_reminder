@@ -38,6 +38,7 @@ src/
   → chrome.cookies.get({name:'NTESSTUDYSI'}) 读取 CSRF（HttpOnly cookie）
   → XHR POST getLastLearnedMocTermDto.rpc → 200KB+ 完整课程 DTO
   → (可选) getOpenHomeworkInfo.rpc → submitStatus 等补充字段
+  → (SPOC) getNewExamList.rpc (termId) → 新版考试卡的 usedTryCount
   → SPOC: spoc-tid-bridge.js (WAR) 读 window.moocTermDto.id → DOM bridge
   → COURSE_API_DATA → Service Worker
     → apiExtractHomework() 解析（parts[] 与旧版 userSubmitStatus）→ HomeworkItem[]
@@ -75,7 +76,7 @@ SW
 ### 消息协议
 
 - `BATCH_API_FETCH {courses, proxyJobId?}` — SW → CS，触发批量 API 抓取；正常路径发给最近活跃学习页，临时路径附带持久化任务 ID。`courses[]` 的 `termId` 是抓取用的 termId（SPOC 下为 `activeTermId`）、`courseType` 由 `activeTermId` 推导（见关键不变量 9），**不含路由 URL**
-- `COURSE_API_DATA {course, rawData, userId?}` — CS → SW，API 原始响应。`course` 只声明「抓到了什么」（courseId / 抓取 termId / courseType / 来源页 URL）；点击目标与 SPOC 证据由 SW 从存储的 Course 记录解析（`resolveCourseForExtraction`）。`userId` 是当前页面解析出的登录用户 id，仅用于本轮 DWR 互评查询，不写入 storage。SW 会把发送方 tab id 一并传入互评查询，优先经该页面的 `EVALUATE_DWR_FETCH` 代理发 DWR。
+- `COURSE_API_DATA {course, rawData, newExamRawData?, userId?}` — CS → SW，API 原始响应。`course` 只声明「抓到了什么」（courseId / 抓取 termId / courseType / 来源页 URL）；点击目标与 SPOC 证据由 SW 从存储的 Course 记录解析（`resolveCourseForExtraction`）。`newExamRawData` 是 SPOC 批量刷新时顺带取回的 `getNewExamList.rpc` 响应，SW 用 `mergeNewExamListIntoTermDto()` 把 `usedTryCount` 合并进 DTO 后再提取；`userId` 是当前页面解析出的登录用户 id，仅用于本轮 DWR 互评查询，不写入 storage。SW 会把发送方 tab id 一并传入互评查询，优先经该页面的 `EVALUATE_DWR_FETCH` 代理发 DWR。
 - `EVALUATE_DWR_FETCH {url, body}` — SW → CS（只在互评查询有发送方标签页时）；内容脚本用页面同源 fetch 请求 `MocEvaluateBean.getEvaluateStatus.dwr`，把 `{success, status, text}` 回给 SW。SW 直连保留为无标签页/代理失败时的后备。
 - `PAGE_SPOC_EXAMS {courseId, termId, routeTermId, pageUrl, exams[]}` — CS(main.js，仅 SPOC 页) → SW；上报旧版/新版 SPOC 考试卡片的原始标题、`.j-status`、按钮与「有效提交次数」，SW 用 `classifySpocExamStatus()` 分类后更新匹配的考试条目（`examSubmittedSource: 'spoc-dom'`）。`termId` 是源课程真实 term、`routeTermId` 是路由 `?tid=`，两个 term 的条目都匹配；`pageUrl` 只用于日志判断「内容页还是考试页」。旧版卡片有两层标题时必须取 `.u-examInfoItem .j-name` / `.j-name.tname` 的子考试名，不能取外层「期末考试」。两类卡片默认折叠时详情都不在 DOM 里（新版「有效提交次数」、旧版 `.u-examInfoItem` / `.j-status`），content script 会先点标题展开、等待详情、读取后恢复折叠，并按卡片 id 缓存证据。页面加载、批量 API 返回后、3 秒重试及 SPA 菜单切换（hashchange）时上报。
 - `COURSE_UPDATE {courseId, activeTermId, courseName, courseType, routeUrl}` — CS(main.js，**仅在真实 SPOC 页发起**) → SW；持久化 SPOC 真实 termId，并把 `routeUrl`（`window.location.href`）冻结为 `course.pageUrl`

@@ -27,7 +27,8 @@
 |---|---|---|
 | quiz (type:2) | `userScore > 0` | 完成 |
 | 旧版/SPOC 考试（无 parts 级信号） | 内层 test 的 `userSubmitStatus === 2`（客观题另要求 `userEffectStatus !== 0`），或 `usedTryCount > 0`，或 `userScore > 0` 且 `totalScore` 已知 | 完成；写 `examSubmitted: true`，标签「自动检测」 |
-| 旧版/新版 SPOC 考试（DTO 无 `usedTryCount` 且无 `userSubmitStatus`） | 页面 `.j-status` 明确「已成功提交」等，或卡片「有效提交次数」> 0 | 完成；`examSubmitted: true`、`examSubmittedSource: 'spoc-dom'`，标签「自动检测」 |
+| 新版 SPOC 考试（期中考试等） | BATCH 刷新时从 `getNewExamList.rpc` 合并 `usedTryCount > 0`；若未取到则退回页面「有效提交次数」> 0 | 完成；API 路径不写 `spoc-dom` source，页面路径写 `spoc-dom`，标签「自动检测」 |
+| 旧版/新版 SPOC 考试（API 无 `usedTryCount` 且无 `userSubmitStatus`） | 页面 `.j-status` 明确「已成功提交」等，或卡片「有效提交次数」> 0 | 完成；`examSubmitted: true`、`examSubmittedSource: 'spoc-dom'`，标签「自动检测」 |
 | 旧版/SPOC 考试 | 只有总分/无明确信号（无 `userSubmitStatus`、无 `usedTryCount`），且页面也无明确状态 | 提交状态未知，保持「手动确认」 |
 | 显式考试（`taskType`/`nodeType`/`examId`）且有 `parts[]` | 每个子卷 `submitStatus >= 2`（缺失时看 `usedTryCount > 0`） | 所有子卷都明确已提交才完成；缺任一信号 → 未知，保持「手动确认」 |
 | homework 无互评 | `usedTryCount > 0` | 完成 |
@@ -116,6 +117,7 @@ function apiDetectPhase(node) {
 
 - content script 只在 SPOC 页面读取两类卡片，发送 `PAGE_SPOC_EXAMS {courseId, termId, routeTermId, pageUrl, exams[]}`；`termId` 取 `data-mooc-real-termid`（源课程 term），`routeTermId` 取地址栏 `?tid=`（老师/新版考试所在 term），`pageUrl` 用于日志区分内容页/考试页。**两个 term 都可能存同名考试，SW 必须两个都匹配**。
 - **旧版 API 兜底**：`apiExtractHomework` 的两份拷贝在 `parts[]` 无结果时调用 `resolveLegacyExamSubmission(node)`。内层 test 的 `userSubmitStatus === 2`（平台常量 `HW_STATUS_SUBMITTED`）视为已提交；若节点是外层考试、带 `objectTest` / `subjectTest`，则所有子项都满足才算；客观题（带 `objTotalScore`）沿用平台规则，`userEffectStatus === 0` 时不正向。这样**重新导入课程后不用先打开考试页**也能标出已提交；考试页 DOM 仍是补充。
+- **新版 SPOC API**：新版考试卡的「有效提交次数」来自 `courseBean.getNewExamList.rpc`（只传 `termId`）。BATCH_API_FETCH 对 SPOC 的每个 term 顺带拉一次，作为 `newExamRawData` 随 `COURSE_API_DATA` 送 SW；SW 用 `mergeNewExamListIntoTermDto()` 按 id/chapterId/名称把 `usedTryCount` 合并进 DTO 后再提取。只合并 `usedTryCount`/`tryTime`，不覆盖 DTO 的 `parts[]`。这样新版「期中考试」在重新导入/没有考试页时也能自动检测；拿不到该接口时才退回 `PAGE_SPOC_EXAMS` 的「有效提交次数」。
 - 两类卡片读取前都会先检查详情是否存在：新版看 `.hxSoQ` / 文本含 `有效提交次数`，旧版看 `.u-examInfoItem` / `.j-status`。缺失就**只点标题**展开（新版 `.fBcjZ`、旧版 `.j-titleBox`），等详情渲染（最多 2 秒）后读取，再点标题恢复折叠。只点标题，不点「进入考试」。读到的证据按数字卡片 id 缓存在 content script 内存中，同一页面的 3 秒重试/周期探测直接复用，不重复闪烁；没有读到证据时卡片保持展开，让下一次上报再读，避免状态还在加载时来回点击。
 - 新版卡片按 `.fIbzU` 读取；若哈希类名变了，再从 `.fBcjZ` 标题向上找最近的数字 id 容器（以及「数字考试 id + 卡片文本含 `有效提交次数`」）兜底扫描。旧版卡片不在初始 DOM 里要求 `.u-examInfoItem`；它由展开后的 `jst-examObjInfoItem` / `jst-examSbjInfoItem` 模板追加。
 - SW 用纯函数 `classifySpocExamStatus(statusText, buttonText, buttonDisabled, validSubmissionText)` 分类：`.j-status` 明确「已成功提交/已提交/已完成/查看成绩」或「有效提交次数」> 0 → true；明确未提交/未开始或 `有效提交次数：0` → false；只有禁用的「进入考试」等不足以判定 → null。正向证据优先于过期的负向文案。

@@ -939,6 +939,39 @@ test('cleared completed items stay cleared across the next API sync', async () =
   assert.deepEqual(h.storageData.get('dismissed_completed_uids') || [], []);
 });
 
+test('COURSE_API_DATA merges new-exam list usedTryCount into an existing SPOC exam', async () => {
+  const deadline = new Date('2026-11-05T21:59:00').getTime();
+  const course = { courseId: 'NEU-1486374162', termId: '1488279445', courseType: 'spoc' };
+  const dto = {
+    result: { mocTermDto: { chapters: [{
+      id: 1253331006, name: '第1章',
+      exam: {
+        id: 1259077203, examId: 1233693854, chapterId: 1253331006,
+        name: '期中考试', contentType: 6, deadline, score: 56, usedTryCount: 0
+      }
+    }] } }
+  };
+  const newExamRawData = JSON.stringify({
+    code: 0,
+    result: [{
+      id: 1233693854, chapterId: 1253331006, name: '期中考试',
+      usedTryCount: 1, tryTime: 1
+    }]
+  });
+  h.storageData.set('homework_items', []);
+  seedCourses([course]);
+
+  const response = await sendMessage({ type: 'COURSE_API_DATA', course, rawData: dto, newExamRawData });
+
+  assert.equal(response.success, true);
+  const items = storedItems();
+  assert.equal(items.length, 1);
+  assert.equal(items[0].title, '期中考试');
+  assert.equal(items[0].usedTryCount, 1);
+  assert.equal(items[0].examSubmitted, true);
+  assert.equal(items[0].checkedOff, true);
+});
+
 test('RESET_DATA clears the dismissed tombstone list', async () => {
   h.storageData.set('dismissed_completed_uids', ['X_tid1_ch_le_hw1']);
   h.storageData.set('courses', [{ courseId: 'BIT-9', termId: '9', courseType: 'mooc' }]);

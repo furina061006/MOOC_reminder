@@ -161,6 +161,12 @@ scriptSessionId=${scriptSessionId}
   `h4.j-name`「期末考试」和内层 `.u-examInfoItem h4.j-name.tname`「慕课期末考试」，
   模拟电子对应「期末测试」→「模拟电子技术基础期末考试试卷」，代码取内层子考试名。
 
+新版 SPOC 考试卡（期中考试等）的数据不是来自 `getLastLearnedMocTermDto`：NewExamCard 组件调用
+`web/j/courseBean.getNewExamList.rpc?csrfKey=…`，请求体 `{termId}`，响应 `{code,result:[…]}`；每条带
+`id`（考试 id）、`chapterId`、`name`、`deadline`、`usedTryCount`、`tryTime`、`scorePubStatus`。2027-01-01 起
+BATCH_API_FETCH 对 SPOC 每个 term 顺带拉这个接口；SW 把它合并进 DTO 后按 `usedTryCount > 0` 判定。
+接口不可用时才退回考试页 DOM 的「有效提交次数」。
+
 旧版源课程考试的内层 test 在 `getLastLearnedMocTermDto` 中带 `userSubmitStatus`（平台常量 `HW_STATUS_SUBMITTED = 2`）与 `userEffectStatus`；旧版卡片正是读这些字段显示「答案已成功提交」。外层考试的子项是 `objectTest` / `subjectTest`。客观题（有 `objTotalScore`）在 `userEffectStatus === QUIZ_SUBMIT_VALID (0)` 时平台不会显示正向提交状态；主观题只看 `userSubmitStatus`。插件现在由 `resolveLegacyExamSubmission()` 读取这些字段，所以**重新导入课程后即使还没打开考试页，也能从 API 自动判定**；考试页的 `.j-status` 仍作补充。
 
 主 DTO 的该考试节点可能 `usedTryCount: 0`、`totalScore: null`，仅凭总分（`score: 40` 或 `score: 56`）不能当作已提交；但旧版 `userSubmitStatus === 2` 是明确的 API 证据。页面上的 `.j-status` 或「有效提交次数」> 0 是 DOM 侧最明确的来源，由 SW 的 `classifySpocExamStatus()` 分类并写入 `examSubmitted`（`examSubmittedSource: 'spoc-dom'`）；`有效提交次数：0` 明确判未提交。DOM 状态不覆盖 API/parts（含旧版 API）已经给出的明确 `examSubmitted`。SPOC 页面同时有路由 term 与源课程真实 term，两个 term 下可能有同名考试，`PAGE_SPOC_EXAMS` 会同时上报 `termId` 与 `routeTermId`。
@@ -174,7 +180,8 @@ scriptSessionId=${scriptSessionId}
 | `getMocTermDto.rpc` DWR | ❌ | ❌ |
 | `getSpocTermDto.rpc` | — | ❌ code:-1004 |
 | `getOpenHomeworkInfo.rpc` | ✅ | ❌ code:-1007 |
-| `MocEvaluateBean.getEvaluateStatus.dwr` | ✅（SW 直连 DWR） | ✅（SW 直连 DWR） |
+| `getNewExamList.rpc` | 新版考试卡使用；插件当前按 SPOC 接入 | ✅（SPOC 新版考试卡，2027-01-01 接入） |
+| `MocEvaluateBean.getEvaluateStatus.dwr` | ✅（页面同源优先；SW 直连后备） | ✅（页面同源优先；SW 直连后备） |
 
 ---
 

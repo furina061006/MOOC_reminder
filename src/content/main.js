@@ -847,6 +847,27 @@
     var isSpocPage = pageMeta && pageMeta.isSpoc;
     var csrfKey = encodeURIComponent(csrf);
 
+    // 新版 SPOC 考试卡（期中考试等）的「有效提交次数」来自
+    // getNewExamList.rpc，不在 getLastLearnedMocTermDto 里。批量刷新时顺带取
+    // 回来交给 SW 合并，重新导入/没打开考试页也能恢复状态。
+    async function fetchNewExamList(courseTermId) {
+      var url = 'https://www.icourse163.org/web/j/courseBean.getNewExamList.rpc?csrfKey=' + csrfKey;
+      var tidNum = parseInt(courseTermId, 10);
+      var payloads = [
+        ['application/json;charset=UTF-8', JSON.stringify({ termId: isNaN(tidNum) ? courseTermId : tidNum })],
+        ['application/x-www-form-urlencoded;charset=UTF-8', 'termId=' + encodeURIComponent(courseTermId)]
+      ];
+      for (var p = 0; p < payloads.length; p++) {
+        try {
+          var txt = await xhrFetch(url, payloads[p][0], payloads[p][1]);
+          if (!txt || txt.length < 20) continue;
+          var parsed = JSON.parse(txt);
+          if (parsed && !parsed.code && Array.isArray(parsed.result) && parsed.result.length > 0) return txt;
+        } catch (e) { /* try the next content type */ }
+      }
+      return '';
+    }
+
     for (var i = 0; i < courses.length; i++) {
       var c = courses[i];
       if (!c || !c.termId) continue;
@@ -943,9 +964,14 @@
           try { var _d = JSON.parse(text); var r = _d && _d.result; var mDto = r && r.mocTermDto; var chs = mDto && mDto.chapters; console.log('[MOOC Reminder] SPOC:', c.courseId, 'ch=' + (chs ? chs.length : 0), 'len=' + text.length); if (chs) { var hw=0, qz=0, ex=0, le=0; for (var ci=0;ci<chs.length;ci++){var ch=chs[ci];hw+=(ch.homeworks&&ch.homeworks.length)||0;qz+=(ch.quizs&&ch.quizs.length)||0;ex+=(ch.exam?1:0);le+=(ch.lessons&&ch.lessons.length)||0;} console.log('[MOOC Reminder] SPOC totals: hw='+hw+' qz='+qz+' ex='+ex+' le='+le); for (ci=0;ci<chs.length;ci++){if (chs[ci].quizs && chs[ci].quizs.length>0) { var q0=chs[ci].quizs[0]; console.log('[MOOC Reminder] quiz0 keys:', Object.keys(q0)); if (q0.test) console.log('[MOOC Reminder] quiz0.test keys:', Object.keys(q0.test)); console.log('[MOOC Reminder] quiz0 name:', q0.name); break; } } } } catch(e) {}
         }
 
+        var newExamRawData = '';
+        if (courseIsSpoc) {
+          newExamRawData = await fetchNewExamList(c.termId);
+        }
         results.push({
           course: { courseId: c.courseId, termId: c.termId, courseName: c.courseName || '', schoolName: c.schoolName || '', courseType: c.courseType || '' },
-          rawData: text
+          rawData: text,
+          ...(newExamRawData ? { newExamRawData: newExamRawData } : {})
         });
       } catch(e) {
         console.debug('[MOOC Reminder] API fetch error for', c.courseId, e.message);
@@ -959,6 +985,7 @@
           type: 'COURSE_API_DATA',
           course: results[j].course,
           rawData: results[j].rawData,
+          ...(results[j].newExamRawData ? { newExamRawData: results[j].newExamRawData } : {}),
           userId: readPageUserId()
         });
         console.log('[MOOC Reminder] COURSE_API_DATA response for', results[j].course.courseId, ':', JSON.stringify(swResp));

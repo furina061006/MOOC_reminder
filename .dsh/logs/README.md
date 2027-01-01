@@ -11,9 +11,9 @@
 | [`changelog.md`](changelog.md) | 面向用户的版本更新记录（可感知的新增 / 变更 / 修复） |
 | [`architecture.md`](architecture.md) | 2026-09-01 的完整架构快照 —— **历史存档**，现行事实见 [`../agents/`](../agents/) |
 
-## 按日期（共 42 篇）
+## 按日期（共 43 篇）
 
-### 2027-01（9 篇）
+### 2027-01（10 篇）
 
 | 日期 | 主题 |
 | --- | --- |
@@ -25,6 +25,7 @@
 | 2027-01-01 | [SPOC 考试页 hash 切换后不补报](2027-01-01-spoc-hash-route-report.md) |
 | 2027-01-01 | [旧版 SPOC 考试卡片折叠时不渲染 .j-status](2027-01-01-spoc-legacy-collapsed-card.md) |
 | 2027-01-01 | [SPOC 新版考试卡片与「有效提交次数」自动检测](2027-01-01-spoc-new-exam-card.md) |
+| 2027-01-01 | [新版 SPOC 考试卡的「有效提交次数」来自 getNewExamList.rpc](2027-01-01-spoc-new-exam-list-api.md) |
 | 2027-01-01 | [重新导入课程后旧版 SPOC 考试状态丢失 → 改读 DTO 的 userSubmitStatus](2027-01-01-spoc-reimport-api-status.md) |
 
 ### 2026-12（2 篇）

@@ -274,6 +274,95 @@ export function classifyType(name, rawType) {
   return 'homework';
 }
 
+function isExamLikeNode(node) {
+  if (!node || typeof node !== 'object') return false;
+  const task = String(node.taskType || '').toLowerCase();
+  const nodeType = String(node.nodeType || '').toLowerCase();
+  return String(node.contentType || '') === '6' ||
+    String(node.type || '') === '6' ||
+    String((node.test && node.test.type) || '') === '6' ||
+    task === 'exam' || nodeType === 'exam' || nodeType === 'legacy-exam' ||
+    node.examId != null;
+}
+
+function mergeOneNewExam(node, newExam) {
+  let merged = false;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      if (mergeOneNewExam(child, newExam)) merged = true;
+    }
+    return merged;
+  }
+  if (!node || typeof node !== 'object') return false;
+
+  let matches = false;
+  if (isExamLikeNode(node)) {
+    const newIds = [newExam.id, newExam.examId, newExam.chapterId]
+      .filter(v => v != null && v !== '')
+      .map(String);
+    const nodeIds = [
+      node.id, node.examId, node.chapterId,
+      node.test && node.test.id, node.test && node.test.examId
+    ].filter(v => v != null && v !== '').map(String);
+    if (nodeIds.some(id => newIds.includes(id))) {
+      matches = true;
+    } else {
+      const newName = String(newExam.name || '').trim();
+      const nodeName = String(node.name || (node.test && node.test.name) || '').trim();
+      if (newName && nodeName === newName) {
+        const newChapter = newExam.chapterId != null ? String(newExam.chapterId) : '';
+        const nodeChapter = node.chapterId != null ? String(node.chapterId) : '';
+        if (!newChapter || !nodeChapter || newChapter === nodeChapter) matches = true;
+      }
+    }
+  }
+  if (matches) {
+    // New SPOC exam cards derive completion from these exact fields. Do not
+    // copy parts[] here: the term DTO is authoritative for part-level logic.
+    // Keep a positive count monotonic: never let a lower value erase an
+    // existing submitted signal.
+    if (newExam.usedTryCount != null) {
+      const incoming = Number(newExam.usedTryCount);
+      const current = Number(node.usedTryCount);
+      if (!Number.isFinite(current) || !Number.isFinite(incoming) || incoming >= current) {
+        node.usedTryCount = newExam.usedTryCount;
+      }
+    }
+    if (newExam.tryTime != null) node.tryTime = newExam.tryTime;
+    merged = true;
+  }
+
+  for (const key of Object.keys(node)) {
+    const value = node[key];
+    if (value && typeof value === 'object') {
+      if (mergeOneNewExam(value, newExam)) merged = true;
+    }
+  }
+  return merged;
+}
+
+/**
+ * Merge getNewExamList.rpc card data into the getLastLearnedMocTermDto payload.
+ *
+ * The 2026-10 SPOC new-exam card (期中考试) gets its 有效提交次数 from
+ * getNewExamList.rpc, not from the term DTO; the term DTO still owns the item
+ * identity. Matching the card's id/chapterId/name lets the normal extractor
+ * see the real usedTryCount during a background refresh (e.g. after re-import)
+ * without opening the exam page.
+ */
+export function mergeNewExamListIntoTermDto(dtoInput, newExamInput) {
+  const dto = coerceJson(dtoInput);
+  const payload = coerceJson(newExamInput);
+  const list = payload && Array.isArray(payload.result) ? payload.result : [];
+  const term = dto && dto.result && dto.result.mocTermDto;
+  if (!dto || !term || list.length === 0) return dtoInput;
+  let merged = false;
+  for (const newExam of list) {
+    if (newExam && mergeOneNewExam(term, newExam)) merged = true;
+  }
+  return merged ? dto : dtoInput;
+}
+
 // ─── Main Extraction ───────────────────────────────────
 
 /**

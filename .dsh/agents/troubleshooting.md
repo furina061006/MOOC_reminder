@@ -154,13 +154,16 @@ Flight 的 `outline.exams[]`（短标题、UID 无章节上下文）。平台 `e
 `from` 是否已变成 examlist。不要用 testlist 页的 28 张卡判断考试检测失败。
 
 **2027-01-01 重新导入 / 清空数据后考试全部「手动确认」**：点击刷新时插件只打开一个
-`#/learn/testlist` 临时页是正常的——该页负责 API 批量刷新。以前 SPOC 旧版考试只能靠
-DOM，重新导入后没有打开过考试页就丢了状态。现在旧版考试会从
-`getLastLearnedMocTermDto` 内层 test 的 `userSubmitStatus` 判定（见上），刷新应自动恢复；
-新版考试则看 DTO 的 `parts[]`，缺少时再打开考试页读「有效提交次数」。若刷新后仍全手动：
-确认扩展已重载（旧 content script 没有新提取器）、在 SW Console 看
-`COURSE_API_DATA` 的提取日志和是否有 `PAGE_SPOC_EXAMS`；仍无法判断时，提供考试节点里
-`objectTest`/`subjectTest` 的字段名（不要 Cookie/userId）即可继续排查。
+`#/learn/testlist` 临时页是正常的——该页负责 API 批量刷新。以前 SPOC 考试只能靠
+DOM，重新导入后没有打开过考试页就丢了状态。现在：
+
+- 旧版期末考试：从 `getLastLearnedMocTermDto` 内层 test 的 `userSubmitStatus` 判定（见上）；
+- 新版「期中考试」：BATCH 时顺带请求 `courseBean.getNewExamList.rpc`，把 `usedTryCount` 合并进 DTO
+  后判定；拿不到该接口时才退回 DTO `parts[]` 或考试页「有效提交次数」。
+
+所以重新导入后点刷新应自动恢复，考试页只是后备。若刷新后仍全手动：确认扩展已重载
+（旧 content script 没有新提取器）、看 SW Console 的 `COURSE_API_DATA` 提取日志；
+仍无法判断时，提供考试节点的字段名（不要 Cookie/userId）即可继续排查。
 
 **两类考试卡默认折叠**：
 - 新版（模拟电子「期中考试」）折叠时 React 不渲染「有效提交次数」那一行，DOM 里只有标题和阶段；
