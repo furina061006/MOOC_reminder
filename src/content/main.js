@@ -155,12 +155,22 @@
   var spocReportInFlight = null;
 
   function spocCardHasDetail(card) {
-    return !!(card.querySelector('.hxSoQ') || spocText(card).indexOf('有效提交次数') !== -1);
+    // 新版卡片：.hxSoQ / 有效提交次数；旧版源课程考试：.u-examInfoItem / .j-status。
+    // 两种卡片折叠时这些详情都不在 DOM 里。
+    return !!(card.querySelector('.hxSoQ')
+      || card.querySelector('.u-examInfoItem')
+      || card.querySelector('.j-status')
+      || spocText(card).indexOf('有效提交次数') !== -1);
   }
 
   function spocCardHeader(card) {
-    // 新版卡片的标题在 .fBcjZ；点标题会冒泡到卡片的展开/收起处理。
-    return card.querySelector('.fBcjZ') || card.firstElementChild || null;
+    // 新版卡片标题在 .fBcjZ；旧版考试卡片标题在 .j-titleBox。只点标题区域，
+    // 不点「进入考试」。
+    return card.querySelector('.fBcjZ')
+      || card.querySelector('.j-titleBox')
+      || card.querySelector('.titleBox')
+      || card.firstElementChild
+      || null;
   }
 
   function collectNewSpocCards() {
@@ -187,6 +197,48 @@
     return cards;
   }
 
+  function collectLegacyExamCards() {
+    var cards = [];
+    try {
+      var seen = [];
+      function add(card) {
+        if (!card || seen.indexOf(card) !== -1) return;
+        seen.push(card);
+        cards.push(card);
+      }
+      // 大学物理（二）/ 模拟电子源课程的期末考试卡：.eaxmListItem 是平台给
+      // 考试卡的标记；也接受考试列表容器里的 .u-quizHwListItem。
+      var byClass = document.querySelectorAll('.u-quizHwListItem.eaxmListItem');
+      for (var i = 0; i < byClass.length; i++) add(byClass[i]);
+      var byContainer = document.querySelectorAll('.u-learn-exam-list-page .u-quizHwListItem');
+      for (var j = 0; j < byContainer.length; j++) add(byContainer[j]);
+      // 已经展开的旧卡保留在候选里，供读取和缓存复用。
+      var infoNodes = document.querySelectorAll('.u-quizHwListItem .u-examInfoItem');
+      for (var k = 0; k < infoNodes.length; k++) {
+        var ancestor = infoNodes[k];
+        while (ancestor && ancestor !== document.body) {
+          if (ancestor.classList && ancestor.classList.contains('u-quizHwListItem')) {
+            add(ancestor);
+            break;
+          }
+          ancestor = ancestor.parentElement;
+        }
+      }
+    } catch { /* ignore */ }
+    return cards;
+  }
+
+  function collectSpocExamCards() {
+    var cards = collectNewSpocCards();
+    try {
+      var legacy = collectLegacyExamCards();
+      for (var i = 0; i < legacy.length; i++) {
+        if (cards.indexOf(legacy[i]) === -1) cards.push(legacy[i]);
+      }
+    } catch { /* ignore */ }
+    return cards;
+  }
+
   function waitForSpocCardDetails(cards, timeoutMs) {
     return new Promise(function (resolve) {
       var start = Date.now();
@@ -206,21 +258,23 @@
    *   - 旧版/源课程卡片：.j-status 的「答案已成功提交…」；
    *   - 新版卡片（2026-10 改版）：.hxSoQ 里的「有效提交次数：1/1」。
    *
-   * 新版卡片默认折叠时 DOM 里根本没有 .hxSoQ / 有效提交次数（React 条件渲染），
+   * 两类卡片默认折叠时详情都不在 DOM 里：
+   *   - 新版：.hxSoQ / 有效提交次数（React 条件渲染）；
+   *   - 旧版源课程考试：.u-examInfoItem / .j-status（模板在展开时才追加）。
    * 因此先点标题展开卡片、等详情渲染后读取，再恢复折叠。只点标题，不点
    * 「进入考试」。读到的证据按数字卡片 id 缓存在内存里，同一页面的后续重试
    * 不再重复点击，也避免 SW 的周期探测反复闪烁页面。
    *
-   * 两种结构都没有 .u-examInfoItem（真实页面的旧版源课程卡片也没有），所以
-   * 不能再用它做门槛。新版卡片的 .fIbzU 是 CSS module 哈希类：除了按类名，
-   * 还会从 .fBcjZ 标题向上找数字 id 容器，兼容类名变化。
+   * 旧版卡片展开后才会有 .u-examInfoItem；折叠时不能用它存在与否判断来路。
+   * 新版卡片的 .fIbzU 是 CSS module 哈希类：除了按类名，还会从 .fBcjZ 标题
+   * 向上找数字 id 容器，兼容类名变化。
    */
   async function readSpocExamStatuses() {
     var expanded = [];
     try {
-      var newCards = collectNewSpocCards();
-      for (var n = 0; n < newCards.length; n++) {
-        var card = newCards[n];
+      var candidateCards = collectSpocExamCards();
+      for (var n = 0; n < candidateCards.length; n++) {
+        var card = candidateCards[n];
         if (spocCardHasDetail(card)) continue;
         if (card.id && spocCardDetailCache[card.id]) continue;
         var header = spocCardHeader(card);
@@ -232,6 +286,8 @@
         var targets = [];
         for (var t = 0; t < expanded.length; t++) targets.push(expanded[t].card);
         await waitForSpocCardDetails(targets, 2000);
+        // 旧版模板插入后 JST 还要填文本；给状态一个很短的缓冲，避免读到空壳。
+        await sleep(200);
       }
     } catch { /* ignore */ }
 
@@ -283,10 +339,10 @@
       }
 
       // 记下展开后读到的证据（按考试 id），供同一页面的后续上报复用；
-      // 然后恢复折叠，避免自动检测把页面长期改变。
-      var afterNewCards = collectNewSpocCards();
-      for (var c = 0; c < afterNewCards.length; c++) {
-        var current = afterNewCards[c];
+      // 新版（有效提交次数）与旧版（.j-status）都缓存。
+      var afterCards = collectSpocExamCards();
+      for (var c = 0; c < afterCards.length; c++) {
+        var current = afterCards[c];
         var valid = readSpocCardValidSubmissionText(current);
         var status = readSpocCardStatusText(current);
         if (current.id && (valid || status)) {
@@ -308,8 +364,11 @@
           ? (document.getElementById(entry.id) || entry.card)
           : entry.card;
         if (!cardNow || !document.contains(cardNow)) continue;
-        // 只有确实展开出详情的卡片才收起；点击失败时不要反而把它展开。
+        // 只有确实展开出**证据**的卡片才收起；详情还在加载 / 没有明确
+        // 状态时保持展开，下一次上报可以直接读取，也不会来回点击。
         if (!spocCardHasDetail(cardNow)) continue;
+        var evidence = readSpocCardStatusText(cardNow) || readSpocCardValidSubmissionText(cardNow);
+        if (!evidence) continue;
         var headerNow = spocCardHeader(cardNow);
         if (headerNow) headerNow.click();
       }

@@ -133,9 +133,10 @@ Flight 的 `outline.exams[]`（短标题、UID 无章节上下文）。平台 `e
 **SPOC 考试**：大学物理（二）等页面的「慕课期末考试」要在「源课程内容」旧卡片里有明确的
 `.j-status`（如「答案已成功提交！请耐心等待成绩公布」）；模拟电子技术基础这类新版卡片则看
 「有效提交次数」（如 `1/1`，> 0 即已提交）。DTO 里 `score` 是总分、`usedTryCount: 0` 时不能靠 API 判定。
-旧版源课程卡片不一定有 `.u-examInfoItem`（2027-01-01 真实页面就没有），不要拿它当门槛；`.fIbzU` 是
-CSS module 哈希类，代码另有「数字考试 id + 有效提交次数」兜底。若卡片确实没有明确状态（例如源课程
-「期末测试」既无 `.j-status` 也无有效提交次数），仍应保持「手动确认」。重载扩展后同样需要刷新课程页，
+旧版源课程卡片在**折叠时也没有** `.u-examInfoItem` / `.j-status`（2027-01-01 大学物理、模拟电子的折叠 HTML
+里都没有；它们是展开后由 `jst-examObjInfoItem` / `jst-examSbjInfoItem` 模板追加的），不要拿初始 DOM
+是否存在它来判断来路；`.fIbzU` 是 CSS module 哈希类。两类卡片现在都会自动点标题展开读取。
+只有**展开后仍然**没有明确状态（既无 `.j-status` 也无有效提交次数）才保持「手动确认」。重载扩展后同样需要刷新课程页，
 **并且要真正打开/刷新 SPOC 的考试列表页**（后台 API 刷新只读 DTO，不会产生 DOM 上报）；
 可对比 `homework_items` 里的 `examSubmitted`、`examSubmittedSource` 与 SW Console 的
 `PAGE_SPOC_EXAMS: N card(s) … from <pageUrl> | classified / updated` 日志。若 Console 完全没有这行，
@@ -147,12 +148,16 @@ CSS module 哈希类，代码另有「数字考试 id + 有效提交次数」兜
 只改 hash；新版 content script 会在 `hashchange` 后 800ms/2500ms 补报，所以先看日志里的
 `from` 是否已变成 examlist。不要用 testlist 页的 28 张卡判断考试检测失败。
 
-**新版考试卡默认折叠**（模拟电子「期中考试」就是这样）：折叠时 React 根本不渲染
-「有效提交次数」那一行，DOM 里只有标题和阶段。2027-01-01 修复后 content script 会先点标题展开、
-等详情出现（最多 2 秒）再读取，然后恢复折叠；证据按卡片 id 缓存在页面内存里。因此
+**两类考试卡默认折叠**：
+- 新版（模拟电子「期中考试」）折叠时 React 不渲染「有效提交次数」那一行，DOM 里只有标题和阶段；
+- 旧版源课程考试（大学物理「慕课期末考试」、模拟电子「模拟电子技术基础期末考试试卷」）折叠时
+  没有 `.u-examInfoItem` / `.j-status`，展开后才由模板追加。
+
+2027-01-01 修复后 content script 会先点标题展开（新版 `.fBcjZ`、旧版 `.j-titleBox`）、等详情
+出现（最多 2 秒）再读取，读到证据后恢复折叠；证据按卡片 id 缓存在页面内存里。因此
 `PAGE_SPOC_EXAMS` 可能要等一两秒才出现，而 `REQUEST_COURSE_LINKS` 的存活应答会先返回。
-如果日志仍然 `classified: 0`，先确认当时展开后卡片里确实有「有效提交次数」；如果没有，
-把当前卡片的 outerHTML（不是整页）发来。
+如果日志仍然 `classified: 0`，先确认当时展开后卡片里确实有状态/次数；如果没有，
+把当前展开卡片的 outerHTML（不是整页）发来。
 
 看这行日志的三个数：
 

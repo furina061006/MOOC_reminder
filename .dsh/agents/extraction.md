@@ -91,7 +91,7 @@ function apiDetectPhase(node) {
 
 旧版 SPOC（如大学物理（二）的「源课程内容」）把考试提交状态直接写在页面卡片上；2026-10 改版后的考试卡片（如模拟电子技术基础）则用「有效提交次数」和「查看答卷」链接。主 DTO 的考试节点可能没有 `usedTryCount`，不能只靠 API。
 
-旧版源课程卡片（`.u-examInfoItem` **不一定存在**，不能做门槛；但存在时它带有与存储条目匹配的子考试名）：
+旧版源课程卡片（`.u-examInfoItem` 在折叠时不在 DOM 里，展开后由模板追加；存在时它带有与存储条目匹配的子考试名）：
 
 ```
 .u-quizHwListItem.eaxmListItem
@@ -115,8 +115,8 @@ function apiDetectPhase(node) {
 ```
 
 - content script 只在 SPOC 页面读取两类卡片，发送 `PAGE_SPOC_EXAMS {courseId, termId, routeTermId, pageUrl, exams[]}`；`termId` 取 `data-mooc-real-termid`（源课程 term），`routeTermId` 取地址栏 `?tid=`（老师/新版考试所在 term），`pageUrl` 用于日志区分内容页/考试页。**两个 term 都可能存同名考试，SW 必须两个都匹配**。
-- 新版卡片读取前会先检查是否有详情（`.hxSoQ` 或文本含 `有效提交次数`）；没有就**只点标题**展开，等详情渲染（最多 2 秒）后读取，再点标题恢复折叠。只点标题，不点「进入考试」。读到的证据按数字卡片 id 缓存在 content script 内存中，同一页面的 3 秒重试/周期探测直接复用，不重复闪烁。
-- 新版卡片按 `.fIbzU` 读取；若哈希类名变了，再从 `.fBcjZ` 标题向上找最近的数字 id 容器（以及「数字考试 id + 卡片文本含 `有效提交次数`」）兜底扫描。旧版卡片不再要求 `.u-examInfoItem`。
+- 两类卡片读取前都会先检查详情是否存在：新版看 `.hxSoQ` / 文本含 `有效提交次数`，旧版看 `.u-examInfoItem` / `.j-status`。缺失就**只点标题**展开（新版 `.fBcjZ`、旧版 `.j-titleBox`），等详情渲染（最多 2 秒）后读取，再点标题恢复折叠。只点标题，不点「进入考试」。读到的证据按数字卡片 id 缓存在 content script 内存中，同一页面的 3 秒重试/周期探测直接复用，不重复闪烁；没有读到证据时卡片保持展开，让下一次上报再读，避免状态还在加载时来回点击。
+- 新版卡片按 `.fIbzU` 读取；若哈希类名变了，再从 `.fBcjZ` 标题向上找最近的数字 id 容器（以及「数字考试 id + 卡片文本含 `有效提交次数`」）兜底扫描。旧版卡片不在初始 DOM 里要求 `.u-examInfoItem`；它由展开后的 `jst-examObjInfoItem` / `jst-examSbjInfoItem` 模板追加。
 - SW 用纯函数 `classifySpocExamStatus(statusText, buttonText, buttonDisabled, validSubmissionText)` 分类：`.j-status` 明确「已成功提交/已提交/已完成/查看成绩」或「有效提交次数」> 0 → true；明确未提交/未开始或 `有效提交次数：0` → false；只有禁用的「进入考试」等不足以判定 → null。正向证据优先于过期的负向文案。
 - 只更新 `type: 'exam'` 且 courseId/title/termId 匹配（源 term 或路由 term 任一）的条目；写 `examSubmitted` + `examSubmittedSource: 'spoc-dom'`。已被 API/parts 明确写入过的 `examSubmitted` 不被 DOM 覆盖。
 - 页面加载后、批量 API 返回后各上报一次，并在加载 3 秒后重试一次（等待后台刷新创建条目）。`REQUEST_COURSE_LINKS` 的存活应答先返回，SPOC DOM 上报异步补做，避免展开卡片的等待超过 SW 的 1.5 秒页面探测上限。SPA 菜单切换（如「测验与作业」→「考试」）只改 hash、不重新加载页面，content script 监听 `hashchange` 并在 800ms / 2500ms 后补报，卡住时无需 F5。DOM 明确完成后，后续旧 DTO 没有 `examSubmitted` 时由 `preserveExamCompletion` 保留。

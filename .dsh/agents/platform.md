@@ -151,10 +151,15 @@ scriptSessionId=${scriptSessionId}
   .hxSoQ              → 「有效提交次数：1/1」（只在展开后存在）
 ```
 
-新版卡片默认折叠时只有头部，React 不渲染 `.hxSoQ` / 有效提交次数；content script 会先点标题
-展开（只点标题，不点「进入考试」）、等详情出现（最多 2 秒）再读取，随后恢复折叠，并按数字
-卡片 id 缓存证据。旧版大学物理卡片同时有外层 `h4.j-name`「期末考试」和内层
-`.u-examInfoItem h4.j-name.tname`「慕课期末考试」，代码取内层子考试名。
+两类卡片默认折叠时详情都只在展开后出现：
+- 新版（React）：`.hxSoQ` / 有效提交次数；
+- 旧版源课程考试：`.u-examInfoItem` / `.j-status` 由 `jst-examObjInfoItem` /
+  `jst-examSbjInfoItem` 模板在展开时追加（`jst-examListItem` 初始只有外层标题与
+  `.u-quizHwInfoItem`）。content script 会先点标题（新版 `.fBcjZ`、旧版
+  `.j-titleBox`；只点标题、不点「进入考试」）、等详情出现（最多 2 秒）再读取，
+  读到证据后恢复折叠，并按数字卡片 id 缓存。旧版大学物理卡片有外层
+  `h4.j-name`「期末考试」和内层 `.u-examInfoItem h4.j-name.tname`「慕课期末考试」，
+  模拟电子对应「期末测试」→「模拟电子技术基础期末考试试卷」，代码取内层子考试名。
 
 主 DTO 的该考试节点可能 `usedTryCount: 0`、`totalScore: null`，只有总分（`score: 40` 或 `score: 56`）不能当作已提交。页面上的 `.j-status` 或「有效提交次数」> 0 是这类考试最明确的来源，由 SW 的 `classifySpocExamStatus()` 分类并写入 `examSubmitted`（`examSubmittedSource: 'spoc-dom'`）；`有效提交次数：0` 明确判未提交。DOM 状态不覆盖 API/parts 已经给出的明确 `examSubmitted`。SPOC 页面同时有路由 term 与源课程真实 term，两个 term 下可能有同名考试，`PAGE_SPOC_EXAMS` 会同时上报 `termId` 与 `routeTermId`。
 
